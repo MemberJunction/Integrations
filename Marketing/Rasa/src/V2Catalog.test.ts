@@ -5,6 +5,7 @@ import { RasaConnector } from './RasaConnector';
 
 type Internals = {
     AppendDefaultQueryParams(url: string, obj: unknown): string;
+    NormalizeResponse(body: unknown, key: string | null): Record<string, unknown>[];
     currentWatermark: string | null;
     pendingWarnings: { Code: string }[];
 };
@@ -74,6 +75,60 @@ describe('lookback window', () => {
         c.currentWatermark = null;
         const obj = integrationObject({ watermarkParam: 'created_since', maxLookbackDays: 725 }, false);
         expect(c.AppendDefaultQueryParams('https://h/v2/x', obj)).not.toContain('created_since');
+    });
+});
+
+describe('re-read window', () => {
+    // rasa.io's overnight pass can mark a click suspect about 24 hours after it happens.
+    const actions = integrationObject({ watermarkParam: 'created_since', maxLookbackDays: 725, rereadHours: 48 });
+    const sent = (url: string) => new URL(url).searchParams.get('created_since');
+
+    afterEach(() => vi.useRealTimers());
+
+    it('starts rereadHours before the stored watermark, reading an offset-less rasa.io time as UTC', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-07T02:00:00Z'));
+        const c = new RasaConnector() as unknown as Internals;
+        c.currentWatermark = '2026-12-04T15:01:43';
+        expect(sent(c.AppendDefaultQueryParams('https://h/v2/insights/blast/299/actions', actions))).toBe('2026-12-02T15:01:43Z');
+        expect(c.pendingWarnings).toHaveLength(0);
+    });
+
+    it('keeps an explicit offset', () => {
+        const c = new RasaConnector() as unknown as Internals;
+        c.currentWatermark = '2026-12-04T10:00:00-05:00';
+        expect(sent(c.AppendDefaultQueryParams('https://h/v2/x', actions))).toBe('2026-12-02T15:00:00Z');
+    });
+
+    it('still sends the lookback floor on a first sync', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-10-20T16:54:23Z'));
+        const c = new RasaConnector() as unknown as Internals;
+        c.currentWatermark = null;
+        expect(sent(c.AppendDefaultQueryParams('https://h/v2/x', actions))).toBe('2024-10-26T00:00:00Z');
+    });
+
+    it('leaves the watermark alone on an object without rereadHours', () => {
+        const c = new RasaConnector() as unknown as Internals;
+        c.currentWatermark = '2026-12-04T15:01:43';
+        const contacts = integrationObject({ watermarkParam: 'updated_since' });
+        expect(new URL(c.AppendDefaultQueryParams('https://h/v2/contacts', contacts)).searchParams.get('updated_since')).toBe('2026-12-04T15:01:43');
+    });
+});
+
+describe('zero-date marker', () => {
+    it('stores rasa.io\'s 0000-00-00 "never changed" marker as empty, and leaves real dates alone', () => {
+        const c = new RasaConnector() as unknown as Internals;
+        const body = { results: [
+            { id: 'a', can_email_updated: '0000-00-00 00:00:00', created: '2026-11-24T18:03:11' },
+            { id: 'b', can_email_updated: '0000-00-00T00:00:00', issue_date: '0000-00-00' },
+            { id: 'c', can_email_updated: '2026-11-24T18:03:11', note: 'id 0000-00-00 00:00:00 in text' },
+        ] };
+        expect(c.NormalizeResponse(body, 'results')).toEqual([
+            { id: 'a', can_email_updated: null, created: '2026-11-24T18:03:11' },
+            { id: 'b', can_email_updated: null, issue_date: null },
+            { id: 'c', can_email_updated: '2026-11-24T18:03:11', note: 'id 0000-00-00 00:00:00 in text' },
+        ]);
     });
 });
 

@@ -704,7 +704,7 @@
                 "fields": {
                   "Name": "can_email_updated",
                   "DisplayName": "Can Email Updated",
-                  "Description": "When can_email last changed.",
+                  "Description": "When can_email last changed. rasa.io's marker for never changed since the contact was first received (0000-00-00 00:00:00) is stored as empty.",
                   "Type": "datetime",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -720,8 +720,8 @@
                   "ID": "49241F65-C608-4D30-9FA0-7AB0D8ECFC45"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:10.792Z",
-                  "checksum": "3f6e432facfa8e80e127f60fe4e85cd98f74fa16e9b9aaf9d677348c9537f6be"
+                  "lastModified": "2026-12-07T19:10:55.482Z",
+                  "checksum": "3be93acba61ca2ee808b4d6d1a67f1e3f9c44c1062c8c6b33cf5870a0175e3cc"
                 }
               },
               {
@@ -752,7 +752,7 @@
                 "fields": {
                   "Name": "can_email_message",
                   "DisplayName": "Can Email Message",
-                  "Description": "Human-readable reason can_email last changed.",
+                  "Description": "Reason can_email last changed, when rasa.io recorded one. Often empty, even for contacts that cannot be emailed; the reason code is in can_email_code.",
                   "Type": "string",
                   "IsRequired": false,
                   "IsReadOnly": false,
@@ -768,8 +768,8 @@
                   "ID": "00934326-E221-48A5-9A96-E577C55464CE"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:10.821Z",
-                  "checksum": "1adf7104d44a505b7eecb66e76f0bc5b0518740469c9070c6a2b5336c65dce3a"
+                  "lastModified": "2026-12-07T19:10:55.493Z",
+                  "checksum": "5ff79427a3f18916a6c14a8f5555b78a8a693b37ad7b5332f60f648dea500735"
                 }
               },
               {
@@ -920,7 +920,7 @@
                 "fields": {
                   "Name": "list_id",
                   "DisplayName": "List Id",
-                  "Description": "The list these removals belong to (List.id).",
+                  "Description": "Not returned on contact records: a contact can be on many lists (see List). Expect it to be empty here.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": false,
@@ -941,8 +941,8 @@
                   "ID": "DA8C32C2-3CD9-4F87-9223-4E5E348E6A76"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:10.948Z",
-                  "checksum": "f585af598e43803e3bddd37c614f6bc42f2ba249dc4c203acf42608417f97ea2"
+                  "lastModified": "2026-12-07T19:10:55.510Z",
+                  "checksum": "3b240710fbe7277e8945a79a88e0e14249922755e8506cf6ae9526ce1147b827"
                 }
               },
               {
@@ -1606,7 +1606,7 @@
                 "fields": {
                   "Name": "start_date",
                   "DisplayName": "Start Date",
-                  "Description": "When the blast starts sending.",
+                  "Description": "When the blast is set to start, from its settings. Usually empty once a blast has gone out, and not the send time: the API does not return when a blast was sent.",
                   "Type": "datetime",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -1622,8 +1622,8 @@
                   "ID": "65E01C0F-FAAA-4190-AB22-CEB5CF9178D5"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.136Z",
-                  "checksum": "49f72765c47aece59f2fc911d42a4f89ce198a840459bd2a5772efa5e54531b0"
+                  "lastModified": "2026-12-07T19:10:55.534Z",
+                  "checksum": "ed5f5092793be6e8d009a87441f5c941bf980e28c8b997564a7b979acf45e450"
                 }
               },
               {
@@ -1702,7 +1702,7 @@
                 "fields": {
                   "Name": "subject",
                   "DisplayName": "Subject",
-                  "Description": "The message's subject line, as rasa.io returns it (JSON).",
+                  "Description": "Not returned by the API for blasts, so it is empty. The subject line is in subject_content.",
                   "Type": "json",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -1718,8 +1718,8 @@
                   "ID": "7B437AE0-41E1-44C6-968D-75089316BCEB"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.184Z",
-                  "checksum": "f71fea1637085499ba2f131764d9ca778725252b6c6b338426b0cdbc71d07562"
+                  "lastModified": "2026-12-07T19:10:55.545Z",
+                  "checksum": "bf43c42e1053b838d7ca524110dd678fec001b7515f78f81f04ed57b2d91d21b"
                 }
               },
               {
@@ -3647,7 +3647,7 @@
           "fields": {
             "Name": "Newsletter Action",
             "DisplayName": "Newsletter Action",
-            "Description": "Engagement events for a newsletter: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). Clicks with confidence 0 looked automated.",
+            "Description": "Engagement events for a newsletter: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 1 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
             "APIPath": "/v2/insights/newsletter/{id}/actions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
@@ -3695,6 +3695,8 @@
               "buildNote": "v2 bulk engagement feed (rasa.io: use the per-newsletter/blast/sequence feeds for bulk). The published InsightsAction schema has no contact field, but since rasa.io's 2026-10-20 update each event carries contact_id (resolves via GET /v2/contacts/{id}) and email; 'id' is per event, not the contact.",
               "maxLookbackDays": 725,
               "maxLookbackNote": "rasa.io rejects created_since more than 24 months ago (HTTP 400 'created_since must not be more than 24 months ago', verified 2026-10-20) and defaults it to 7 days ago when omitted. The connector sends now − 725 days (rounded up to UTC midnight) on a first sync and clamps an older stored watermark up to it.",
+              "rereadHours": 48,
+              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 1). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
               "pkNote": "Keyed on newsletter_id + id: rasa.io's event id is unique per event. Before 3.0.3 the key also held action_type, timestamp and url; opens and deliveries have no url, so they could not be stored."
             }
           },
@@ -3824,7 +3826,7 @@
                 "fields": {
                   "Name": "confidence",
                   "DisplayName": "Confidence",
-                  "Description": "1 for a normal event; 0 when rasa.io judged a click automated (for example, a link scanner). Leave out confidence 0 when counting real clicks.",
+                  "Description": "1 when rasa.io judged the click suspect (for example, a link scanner), else 0. rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 1 when counting real clicks.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -3840,8 +3842,8 @@
                   "ID": "41967B1A-2B0D-4B06-85D6-B32A96976012"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.156Z",
-                  "checksum": "7b25a627f3cc2dd61708a3b628b64e74bca959728eeb3f3417e13a94ba2286fa"
+                  "lastModified": "2026-12-07T19:10:55.580Z",
+                  "checksum": "a4e5d32c3e2e6d71ff3c58eeb23179383a313c0727b55357285c7edb30dd88e4"
                 }
               },
               {
@@ -4119,8 +4121,8 @@
             "ID": "CAA8C6B2-9DB2-4A43-BD63-89EF359A2055"
           },
           "sync": {
-            "lastModified": "2026-11-23T17:14:50.291Z",
-            "checksum": "d19f66243d6a2ecbb8ebc2a2e820dae94c5dfde37c3bd85a23813888813a9d90"
+            "lastModified": "2026-12-07T19:10:55.401Z",
+            "checksum": "b17f55c9a535c730a58b8adccb1d9041e507c8cdcbc16f2c283ab4e63d35d388"
           }
         },
         {
@@ -4325,7 +4327,7 @@
                 "fields": {
                   "Name": "can_email_updated",
                   "DisplayName": "Can Email Updated",
-                  "Description": "When can_email last changed.",
+                  "Description": "When can_email last changed. rasa.io's marker for never changed since the contact was first received (0000-00-00 00:00:00) is stored as empty.",
                   "Type": "datetime",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -4341,8 +4343,8 @@
                   "ID": "008BA4D8-E35A-4A4B-A243-C649641C6FE5"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.559Z",
-                  "checksum": "bc71d40d8d3dcaa0bc95b12b38f9b3f3c396146eab7b74b26c38cbcf536e93b3"
+                  "lastModified": "2026-12-07T19:10:55.603Z",
+                  "checksum": "40bcf1685666bcd9d161a44fd3257713f525cb41227e4eb1b7be165f7ac9f470"
                 }
               },
               {
@@ -4373,7 +4375,7 @@
                 "fields": {
                   "Name": "can_email_message",
                   "DisplayName": "Can Email Message",
-                  "Description": "Human-readable reason can_email last changed.",
+                  "Description": "Reason can_email last changed, when rasa.io recorded one. Often empty, even for contacts that cannot be emailed; the reason code is in can_email_code.",
                   "Type": "string",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -4389,8 +4391,8 @@
                   "ID": "0044A187-8DD1-4FA3-A6B7-2CF58D3E44F0"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.574Z",
-                  "checksum": "1c6ea99233687f084ebf208bf51d4565161b09403b27b8d31766d699eba438a1"
+                  "lastModified": "2026-12-07T19:10:55.614Z",
+                  "checksum": "9eb83af9c6bbd8da6a38201e47bd0fe6b5db5cc0e5ca187dee1d68a8e0efa558"
                 }
               },
               {
@@ -4695,7 +4697,7 @@
           "fields": {
             "Name": "Blast Action",
             "DisplayName": "Blast Action",
-            "Description": "Engagement events for a blast: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). Clicks with confidence 0 looked automated.",
+            "Description": "Engagement events for a blast: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 1 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
             "APIPath": "/v2/insights/blast/{id}/actions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
@@ -4743,6 +4745,8 @@
               "buildNote": "v2 bulk engagement feed (rasa.io: use the per-newsletter/blast/sequence feeds for bulk). The published InsightsAction schema has no contact field, but since rasa.io's 2026-10-20 update each event carries contact_id (resolves via GET /v2/contacts/{id}) and email; 'id' is per event, not the contact.",
               "maxLookbackDays": 725,
               "maxLookbackNote": "rasa.io rejects created_since more than 24 months ago (HTTP 400 'created_since must not be more than 24 months ago', verified 2026-10-20) and defaults it to 7 days ago when omitted. The connector sends now − 725 days (rounded up to UTC midnight) on a first sync and clamps an older stored watermark up to it.",
+              "rereadHours": 48,
+              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 1). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
               "pkNote": "Keyed on blast_id + id: rasa.io's event id is unique per event. Before 3.0.3 the key also held action_type, timestamp and url; opens and deliveries have no url, so they could not be stored."
             }
           },
@@ -4872,7 +4876,7 @@
                 "fields": {
                   "Name": "confidence",
                   "DisplayName": "Confidence",
-                  "Description": "1 for a normal event; 0 when rasa.io judged a click automated (for example, a link scanner). Leave out confidence 0 when counting real clicks.",
+                  "Description": "1 when rasa.io judged the click suspect (for example, a link scanner), else 0. rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 1 when counting real clicks.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -4888,8 +4892,8 @@
                   "ID": "37692472-B788-4297-9140-B48F5013354A"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.835Z",
-                  "checksum": "7b25a627f3cc2dd61708a3b628b64e74bca959728eeb3f3417e13a94ba2286fa"
+                  "lastModified": "2026-12-07T19:10:55.636Z",
+                  "checksum": "a4e5d32c3e2e6d71ff3c58eeb23179383a313c0727b55357285c7edb30dd88e4"
                 }
               },
               {
@@ -5167,8 +5171,8 @@
             "ID": "F3B63652-9B6C-4B17-BADD-210EA3388A3A"
           },
           "sync": {
-            "lastModified": "2026-11-23T17:14:50.334Z",
-            "checksum": "950d370ae15773317b121745ef6dfae61f146a82d99654641f48d13c145306ce"
+            "lastModified": "2026-12-07T19:10:55.419Z",
+            "checksum": "619656bfe153a84d86fede6efd89aa98ed7c0c876f9afe58ea2dcd1990d3314d"
           }
         },
         {
@@ -5371,7 +5375,7 @@
                 "fields": {
                   "Name": "can_email_updated",
                   "DisplayName": "Can Email Updated",
-                  "Description": "When can_email last changed.",
+                  "Description": "When can_email last changed. rasa.io's marker for never changed since the contact was first received (0000-00-00 00:00:00) is stored as empty.",
                   "Type": "datetime",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -5387,8 +5391,8 @@
                   "ID": "35A26BC8-C1BB-4175-AB7F-5CEB63395EE2"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.163Z",
-                  "checksum": "bc71d40d8d3dcaa0bc95b12b38f9b3f3c396146eab7b74b26c38cbcf536e93b3"
+                  "lastModified": "2026-12-07T19:10:55.658Z",
+                  "checksum": "40bcf1685666bcd9d161a44fd3257713f525cb41227e4eb1b7be165f7ac9f470"
                 }
               },
               {
@@ -5419,7 +5423,7 @@
                 "fields": {
                   "Name": "can_email_message",
                   "DisplayName": "Can Email Message",
-                  "Description": "Human-readable reason can_email last changed.",
+                  "Description": "Reason can_email last changed, when rasa.io recorded one. Often empty, even for contacts that cannot be emailed; the reason code is in can_email_code.",
                   "Type": "string",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -5435,8 +5439,8 @@
                   "ID": "D28EA026-F18A-47EE-A240-E5707D908874"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.214Z",
-                  "checksum": "1c6ea99233687f084ebf208bf51d4565161b09403b27b8d31766d699eba438a1"
+                  "lastModified": "2026-12-07T19:10:55.669Z",
+                  "checksum": "9eb83af9c6bbd8da6a38201e47bd0fe6b5db5cc0e5ca187dee1d68a8e0efa558"
                 }
               },
               {
@@ -5741,7 +5745,7 @@
           "fields": {
             "Name": "Sequence Action",
             "DisplayName": "Sequence Action",
-            "Description": "Engagement events for a sequence: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). Clicks with confidence 0 looked automated.",
+            "Description": "Engagement events for a sequence: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 1 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
             "APIPath": "/v2/insights/sequence/{id}/actions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
@@ -5789,6 +5793,8 @@
               "buildNote": "v2 bulk engagement feed (rasa.io: use the per-newsletter/blast/sequence feeds for bulk). The published InsightsAction schema has no contact field, but since rasa.io's 2026-10-20 update each event carries contact_id (resolves via GET /v2/contacts/{id}) and email; 'id' is per event, not the contact.",
               "maxLookbackDays": 725,
               "maxLookbackNote": "rasa.io rejects created_since more than 24 months ago (HTTP 400 'created_since must not be more than 24 months ago', verified 2026-10-20) and defaults it to 7 days ago when omitted. The connector sends now − 725 days (rounded up to UTC midnight) on a first sync and clamps an older stored watermark up to it.",
+              "rereadHours": 48,
+              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 1). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
               "pkNote": "Keyed on sequence_id + id: rasa.io's event id is unique per event. Before 3.0.3 the key also held action_type, timestamp and url; opens and deliveries have no url, so they could not be stored."
             }
           },
@@ -5918,7 +5924,7 @@
                 "fields": {
                   "Name": "confidence",
                   "DisplayName": "Confidence",
-                  "Description": "1 for a normal event; 0 when rasa.io judged a click automated (for example, a link scanner). Leave out confidence 0 when counting real clicks.",
+                  "Description": "1 when rasa.io judged the click suspect (for example, a link scanner), else 0. rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 1 when counting real clicks.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -5934,8 +5940,8 @@
                   "ID": "BE40284E-6E7B-4A36-9F7D-E801AAC7F249"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.452Z",
-                  "checksum": "7b25a627f3cc2dd61708a3b628b64e74bca959728eeb3f3417e13a94ba2286fa"
+                  "lastModified": "2026-12-07T19:10:55.690Z",
+                  "checksum": "a4e5d32c3e2e6d71ff3c58eeb23179383a313c0727b55357285c7edb30dd88e4"
                 }
               },
               {
@@ -6213,8 +6219,8 @@
             "ID": "C8A9C2EF-BAA5-4C11-8A50-6F188807CDD7"
           },
           "sync": {
-            "lastModified": "2026-11-23T17:14:50.347Z",
-            "checksum": "c06bc9072354b6c7f0f6ec1405a1ec5acef4844dffab38718631532a0c191f82"
+            "lastModified": "2026-12-07T19:10:55.433Z",
+            "checksum": "272e6fd3d8611f18848c794b9876f094a3455deb5763b8ec5cb6ac4285715ba5"
           }
         },
         {
@@ -6417,7 +6423,7 @@
                 "fields": {
                   "Name": "can_email_updated",
                   "DisplayName": "Can Email Updated",
-                  "Description": "When can_email last changed.",
+                  "Description": "When can_email last changed. rasa.io's marker for never changed since the contact was first received (0000-00-00 00:00:00) is stored as empty.",
                   "Type": "datetime",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -6433,8 +6439,8 @@
                   "ID": "73A08B05-DCEE-4CF6-A8EF-6DF54F312B89"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.821Z",
-                  "checksum": "bc71d40d8d3dcaa0bc95b12b38f9b3f3c396146eab7b74b26c38cbcf536e93b3"
+                  "lastModified": "2026-12-07T19:10:55.712Z",
+                  "checksum": "40bcf1685666bcd9d161a44fd3257713f525cb41227e4eb1b7be165f7ac9f470"
                 }
               },
               {
@@ -6465,7 +6471,7 @@
                 "fields": {
                   "Name": "can_email_message",
                   "DisplayName": "Can Email Message",
-                  "Description": "Human-readable reason can_email last changed.",
+                  "Description": "Reason can_email last changed, when rasa.io recorded one. Often empty, even for contacts that cannot be emailed; the reason code is in can_email_code.",
                   "Type": "string",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -6481,8 +6487,8 @@
                   "ID": "BC378D4D-DAE5-427D-AAD1-F24C8E46FDF4"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.838Z",
-                  "checksum": "1c6ea99233687f084ebf208bf51d4565161b09403b27b8d31766d699eba438a1"
+                  "lastModified": "2026-12-07T19:10:55.722Z",
+                  "checksum": "9eb83af9c6bbd8da6a38201e47bd0fe6b5db5cc0e5ca187dee1d68a8e0efa558"
                 }
               },
               {
