@@ -720,7 +720,7 @@
                   "ID": "49241F65-C608-4D30-9FA0-7AB0D8ECFC45"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.482Z",
+                  "lastModified": "2026-12-08T01:17:38.009Z",
                   "checksum": "3be93acba61ca2ee808b4d6d1a67f1e3f9c44c1062c8c6b33cf5870a0175e3cc"
                 }
               },
@@ -768,7 +768,7 @@
                   "ID": "00934326-E221-48A5-9A96-E577C55464CE"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.493Z",
+                  "lastModified": "2026-12-08T01:17:38.020Z",
                   "checksum": "5ff79427a3f18916a6c14a8f5555b78a8a693b37ad7b5332f60f648dea500735"
                 }
               },
@@ -941,7 +941,7 @@
                   "ID": "DA8C32C2-3CD9-4F87-9223-4E5E348E6A76"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.510Z",
+                  "lastModified": "2026-12-08T01:17:38.037Z",
                   "checksum": "3b240710fbe7277e8945a79a88e0e14249922755e8506cf6ae9526ce1147b827"
                 }
               },
@@ -1622,7 +1622,7 @@
                   "ID": "65E01C0F-FAAA-4190-AB22-CEB5CF9178D5"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.534Z",
+                  "lastModified": "2026-12-08T01:17:38.062Z",
                   "checksum": "ed5f5092793be6e8d009a87441f5c941bf980e28c8b997564a7b979acf45e450"
                 }
               },
@@ -1718,7 +1718,7 @@
                   "ID": "7B437AE0-41E1-44C6-968D-75089316BCEB"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.545Z",
+                  "lastModified": "2026-12-08T01:17:38.073Z",
                   "checksum": "bf43c42e1053b838d7ca524110dd678fec001b7515f78f81f04ed57b2d91d21b"
                 }
               },
@@ -3647,7 +3647,7 @@
           "fields": {
             "Name": "Newsletter Action",
             "DisplayName": "Newsletter Action",
-            "Description": "Engagement events for a newsletter: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 1 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
+            "Description": "Engagement events for a newsletter: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 0 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
             "APIPath": "/v2/insights/newsletter/{id}/actions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
@@ -3696,7 +3696,7 @@
               "maxLookbackDays": 725,
               "maxLookbackNote": "rasa.io rejects created_since more than 24 months ago (HTTP 400 'created_since must not be more than 24 months ago', verified 2026-10-20) and defaults it to 7 days ago when omitted. The connector sends now − 725 days (rounded up to UTC midnight) on a first sync and clamps an older stored watermark up to it.",
               "rereadHours": 48,
-              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 1). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
+              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 0). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
               "pkNote": "Keyed on newsletter_id + id: rasa.io's event id is unique per event. Before 3.0.3 the key also held action_type, timestamp and url; opens and deliveries have no url, so they could not be stored."
             }
           },
@@ -3826,7 +3826,7 @@
                 "fields": {
                   "Name": "confidence",
                   "DisplayName": "Confidence",
-                  "Description": "1 when rasa.io judged the click suspect (for example, a link scanner), else 0. rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 1 when counting real clicks.",
+                  "Description": "1 for a normal event; 0 when rasa.io judged a click suspect (for example, a link scanner). rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 0 when counting real clicks.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -3842,8 +3842,8 @@
                   "ID": "41967B1A-2B0D-4B06-85D6-B32A96976012"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.580Z",
-                  "checksum": "a4e5d32c3e2e6d71ff3c58eeb23179383a313c0727b55357285c7edb30dd88e4"
+                  "lastModified": "2026-12-08T01:17:38.107Z",
+                  "checksum": "d0cb03347a782f534fe8054bb05a366a890a14eea628dfb95eae2bd0d9c7226b"
                 }
               },
               {
@@ -4121,8 +4121,8 @@
             "ID": "CAA8C6B2-9DB2-4A43-BD63-89EF359A2055"
           },
           "sync": {
-            "lastModified": "2026-12-07T19:10:55.401Z",
-            "checksum": "b17f55c9a535c730a58b8adccb1d9041e507c8cdcbc16f2c283ab4e63d35d388"
+            "lastModified": "2026-12-08T01:17:37.930Z",
+            "checksum": "ff809bf8bf0b79cffe60e8a196d950eeae76551a9039be2ac3b77dd4c217022e"
           }
         },
         {
@@ -4343,7 +4343,7 @@
                   "ID": "008BA4D8-E35A-4A4B-A243-C649641C6FE5"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.603Z",
+                  "lastModified": "2026-12-08T01:17:38.130Z",
                   "checksum": "40bcf1685666bcd9d161a44fd3257713f525cb41227e4eb1b7be165f7ac9f470"
                 }
               },
@@ -4391,7 +4391,7 @@
                   "ID": "0044A187-8DD1-4FA3-A6B7-2CF58D3E44F0"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.614Z",
+                  "lastModified": "2026-12-08T01:17:38.141Z",
                   "checksum": "9eb83af9c6bbd8da6a38201e47bd0fe6b5db5cc0e5ca187dee1d68a8e0efa558"
                 }
               },
@@ -4697,7 +4697,7 @@
           "fields": {
             "Name": "Blast Action",
             "DisplayName": "Blast Action",
-            "Description": "Engagement events for a blast: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 1 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
+            "Description": "Engagement events for a blast: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 0 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
             "APIPath": "/v2/insights/blast/{id}/actions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
@@ -4746,7 +4746,7 @@
               "maxLookbackDays": 725,
               "maxLookbackNote": "rasa.io rejects created_since more than 24 months ago (HTTP 400 'created_since must not be more than 24 months ago', verified 2026-10-20) and defaults it to 7 days ago when omitted. The connector sends now − 725 days (rounded up to UTC midnight) on a first sync and clamps an older stored watermark up to it.",
               "rereadHours": 48,
-              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 1). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
+              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 0). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
               "pkNote": "Keyed on blast_id + id: rasa.io's event id is unique per event. Before 3.0.3 the key also held action_type, timestamp and url; opens and deliveries have no url, so they could not be stored."
             }
           },
@@ -4876,7 +4876,7 @@
                 "fields": {
                   "Name": "confidence",
                   "DisplayName": "Confidence",
-                  "Description": "1 when rasa.io judged the click suspect (for example, a link scanner), else 0. rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 1 when counting real clicks.",
+                  "Description": "1 for a normal event; 0 when rasa.io judged a click suspect (for example, a link scanner). rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 0 when counting real clicks.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -4892,8 +4892,8 @@
                   "ID": "37692472-B788-4297-9140-B48F5013354A"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.636Z",
-                  "checksum": "a4e5d32c3e2e6d71ff3c58eeb23179383a313c0727b55357285c7edb30dd88e4"
+                  "lastModified": "2026-12-08T01:17:38.164Z",
+                  "checksum": "d0cb03347a782f534fe8054bb05a366a890a14eea628dfb95eae2bd0d9c7226b"
                 }
               },
               {
@@ -5171,8 +5171,8 @@
             "ID": "F3B63652-9B6C-4B17-BADD-210EA3388A3A"
           },
           "sync": {
-            "lastModified": "2026-12-07T19:10:55.419Z",
-            "checksum": "619656bfe153a84d86fede6efd89aa98ed7c0c876f9afe58ea2dcd1990d3314d"
+            "lastModified": "2026-12-08T01:17:37.949Z",
+            "checksum": "aec18127ab9ff49d92116bf9eb31eb1d68631df4ec7ec15bfebd4e0166988246"
           }
         },
         {
@@ -5391,7 +5391,7 @@
                   "ID": "35A26BC8-C1BB-4175-AB7F-5CEB63395EE2"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.658Z",
+                  "lastModified": "2026-12-08T01:17:38.198Z",
                   "checksum": "40bcf1685666bcd9d161a44fd3257713f525cb41227e4eb1b7be165f7ac9f470"
                 }
               },
@@ -5439,7 +5439,7 @@
                   "ID": "D28EA026-F18A-47EE-A240-E5707D908874"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.669Z",
+                  "lastModified": "2026-12-08T01:17:38.187Z",
                   "checksum": "9eb83af9c6bbd8da6a38201e47bd0fe6b5db5cc0e5ca187dee1d68a8e0efa558"
                 }
               },
@@ -5745,7 +5745,7 @@
           "fields": {
             "Name": "Sequence Action",
             "DisplayName": "Sequence Action",
-            "Description": "Engagement events for a sequence: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 1 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
+            "Description": "Engagement events for a sequence: one row per event (open, click, delivered, ...), with the contact (contact_id, email) and when it happened. How far back rasa.io serves events is set per account (24 months by default; the connection's maxLookbackDays reads further when rasa.io allows it). confidence 0 marks a click rasa.io judged suspect (for example, a link scanner). Each sync reads the last 48 hours of events again, so rasa.io's overnight re-scoring reaches them.",
             "APIPath": "/v2/insights/sequence/{id}/actions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
@@ -5794,7 +5794,7 @@
               "maxLookbackDays": 725,
               "maxLookbackNote": "rasa.io rejects created_since more than 24 months ago (HTTP 400 'created_since must not be more than 24 months ago', verified 2026-10-20) and defaults it to 7 days ago when omitted. The connector sends now − 725 days (rounded up to UTC midnight) on a first sync and clamps an older stored watermark up to it.",
               "rereadHours": 48,
-              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 1). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
+              "rereadNote": "rasa.io scores a click as it arrives and again in an overnight pass about 24 hours later, which can only mark more clicks suspect (confidence 0). Each sync starts 48 hours before the stored watermark so that pass reaches events already read; re-read events update their rows (keyed on the event id).",
               "pkNote": "Keyed on sequence_id + id: rasa.io's event id is unique per event. Before 3.0.3 the key also held action_type, timestamp and url; opens and deliveries have no url, so they could not be stored."
             }
           },
@@ -5924,7 +5924,7 @@
                 "fields": {
                   "Name": "confidence",
                   "DisplayName": "Confidence",
-                  "Description": "1 when rasa.io judged the click suspect (for example, a link scanner), else 0. rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 1 when counting real clicks.",
+                  "Description": "1 for a normal event; 0 when rasa.io judged a click suspect (for example, a link scanner). rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 0 when counting real clicks.",
                   "Type": "int",
                   "IsRequired": false,
                   "IsReadOnly": true,
@@ -5940,8 +5940,8 @@
                   "ID": "BE40284E-6E7B-4A36-9F7D-E801AAC7F249"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.690Z",
-                  "checksum": "a4e5d32c3e2e6d71ff3c58eeb23179383a313c0727b55357285c7edb30dd88e4"
+                  "lastModified": "2026-12-08T01:17:38.216Z",
+                  "checksum": "d0cb03347a782f534fe8054bb05a366a890a14eea628dfb95eae2bd0d9c7226b"
                 }
               },
               {
@@ -6219,8 +6219,8 @@
             "ID": "C8A9C2EF-BAA5-4C11-8A50-6F188807CDD7"
           },
           "sync": {
-            "lastModified": "2026-12-07T19:10:55.433Z",
-            "checksum": "272e6fd3d8611f18848c794b9876f094a3455deb5763b8ec5cb6ac4285715ba5"
+            "lastModified": "2026-12-08T01:17:37.962Z",
+            "checksum": "2e9828ad779e4428659720c7438cdd612ee07d1aed1d46d5b3644471a5671665"
           }
         },
         {
@@ -6439,7 +6439,7 @@
                   "ID": "73A08B05-DCEE-4CF6-A8EF-6DF54F312B89"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.712Z",
+                  "lastModified": "2026-12-08T01:17:38.236Z",
                   "checksum": "40bcf1685666bcd9d161a44fd3257713f525cb41227e4eb1b7be165f7ac9f470"
                 }
               },
@@ -6487,7 +6487,7 @@
                   "ID": "BC378D4D-DAE5-427D-AAD1-F24C8E46FDF4"
                 },
                 "sync": {
-                  "lastModified": "2026-12-07T19:10:55.722Z",
+                  "lastModified": "2026-12-08T01:17:38.247Z",
                   "checksum": "9eb83af9c6bbd8da6a38201e47bd0fe6b5db5cc0e5ca187dee1d68a8e0efa558"
                 }
               },

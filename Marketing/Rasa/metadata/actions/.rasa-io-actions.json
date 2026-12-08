@@ -1314,14 +1314,14 @@
             "ValueType": "Scalar",
             "IsArray": false,
             "IsRequired": false,
-            "Description": "Confidence — Newsletter Action field 'confidence' (InsightsAction), rasa.io v2. 1 when rasa.io judged the click suspect, else 0"
+            "Description": "Confidence — Newsletter Action field 'confidence' (InsightsAction), rasa.io v2. 0 when the click looked automated, else 1"
           },
           "primaryKey": {
             "ID": "805DBACF-1762-459B-A03B-99BED587BE81"
           },
           "sync": {
-            "lastModified": "2026-12-07T19:10:55.961Z",
-            "checksum": "d32eb002736138c66a33265c5afa1b525126e51a92dd03a6cf004a630d3c8dd4"
+            "lastModified": "2026-10-16T18:42:45.783Z",
+            "checksum": "ca59221dc75105ee500312e7a2b49cc6951f039ea9f7d65f144f907ddfb137fb"
           }
         },
         {
@@ -1658,14 +1658,14 @@
             "ValueType": "Scalar",
             "IsArray": false,
             "IsRequired": false,
-            "Description": "Confidence — Newsletter Action field 'confidence' (InsightsAction), rasa.io v2. 1 when rasa.io judged the click suspect, else 0"
+            "Description": "Confidence — Newsletter Action field 'confidence' (InsightsAction), rasa.io v2. 0 when the click looked automated, else 1"
           },
           "primaryKey": {
             "ID": "FCEA2825-CB58-4344-84C8-FD744738759B"
           },
           "sync": {
-            "lastModified": "2026-12-07T19:10:55.983Z",
-            "checksum": "616a995a7694c6d2e03c6aab237efb06020fa15ae2a3534e74985a4ab43b614f"
+            "lastModified": "2026-10-16T18:42:46.224Z",
+            "checksum": "5f6c42fdd27360745e9898129c53b4889adc6ffac4185bf47b71171c2a974949"
           }
         },
         {

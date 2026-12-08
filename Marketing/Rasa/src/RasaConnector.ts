@@ -175,7 +175,7 @@ const RasaObjectConfigSchema = z.object({
     /**
      * How many hours before the stored watermark each incremental read starts. rasa.io scores a click as
      * it arrives, then again in an overnight pass about 24 hours later that can mark more clicks suspect
-     * (`confidence` 1). Without this an action feed reads each event once, a few hours after it happens,
+     * (`confidence` 0). Without this an action feed reads each event once, a few hours after it happens,
      * and never sees the overnight flag. Re-read events update their rows in place (they are keyed on
      * the event id).
      */

@@ -1,12 +1,12 @@
 -- Opens and clicks per contact and newsletter, with the email from Contact (an event's own email
--- can be empty). Clicks rasa.io judged suspect (confidence 1) are left out.
+-- can be empty). Clicks with confidence 0 looked automated to rasa.io and are left out.
 SELECT
     a.newsletter_id AS NewsletterID,
     n.name AS Newsletter,
     a.contact_id AS ContactID,
     c.email AS Email,
     SUM(CASE WHEN a.action_type = 'open' THEN 1 ELSE 0 END) AS Opens,
-    SUM(CASE WHEN a.action_type = 'click' AND COALESCE(a.confidence, 0) <> 1 THEN 1 ELSE 0 END) AS Clicks,
+    SUM(CASE WHEN a.action_type = 'click' AND a.confidence <> 0 THEN 1 ELSE 0 END) AS Clicks,
     MIN(a.created) AS FirstActivity,
     MAX(a.created) AS LastActivity
 FROM {{ IntegrationSchema | default('rasa') | sqlIdentifier }}.Newsletter_Action a

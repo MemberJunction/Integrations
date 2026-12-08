@@ -422,9 +422,9 @@
       "Name": "rasa.io - Newsletter Engagement by Contact",
       "CategoryID": "@lookup:MJ: Query Categories.Name=rasa.io",
       "UserQuestion": "How many opens and clicks has each contact made in each newsletter, and what is their email?",
-      "Description": "Opens and clicks per contact and newsletter, with the contact's email and first and last activity. Clicks rasa.io judged suspect are left out.",
+      "Description": "Opens and clicks per contact and newsletter, with the contact's email and first and last activity. Clicks rasa.io judged automated are left out.",
       "SQL": "@file:SQL/newsletter-engagement-by-contact.sql",
-      "TechnicalDescription": "Newsletter_Action grouped by newsletter_id and contact_id, joined to Contact for the email (an event's own email can be empty) and Newsletter for its name. Clicks with confidence 1 (suspect) are excluded.",
+      "TechnicalDescription": "Newsletter_Action grouped by newsletter_id and contact_id, joined to Contact for the email (an event's own email can be empty) and Newsletter for its name. Clicks with confidence 0 are excluded.",
       "Status": "Approved",
       "QualityRank": 8,
       "ExecutionCostRank": 3,
@@ -509,7 +509,7 @@
         {
           "fields": {
             "Name": "Clicks",
-            "Description": "Click events, leaving out clicks rasa.io judged suspect (confidence 1).",
+            "Description": "Click events, leaving out clicks rasa.io judged automated.",
             "IsSummary": false,
             "DetectionMethod": "Manual"
           },
@@ -545,8 +545,8 @@
       "ID": "44A4AFBC-5D28-4047-A32B-3B64077CA6FD"
     },
     "sync": {
-      "lastModified": "2026-12-07T19:10:56.486Z",
-      "checksum": "a5353865ed6d42b533a713336f27d2c482a59fd9136e269e45ff5ab9e25adf1c"
+      "lastModified": "2026-11-23T17:14:52.900Z",
+      "checksum": "606c6e9db2db0267f426043e4ec5b1200aa461eeed00b9cc8a0c96fb43222047"
     }
   },
   {
