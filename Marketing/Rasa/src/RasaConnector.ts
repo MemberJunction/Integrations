@@ -68,6 +68,13 @@ const DEFAULT_TOKEN_TTL_MS = 45 * 60 * 1000;
 const TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/**
+ * rasa.io's "never changed since the record was first received" marker on date fields
+ * (`can_email_updated`). It is not a date, so it is stored as empty.
+ */
+const RASA_ZERO_DATE = /^0000-00-00(?:[ T]00:00:00)?$/;
 
 /** Per-request timeout. */
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -165,6 +172,14 @@ const RasaObjectConfigSchema = z.object({
      * sync, and clamps a stored watermark older than that up to it.
      */
     maxLookbackDays: z.number().int().positive().optional(),
+    /**
+     * How many hours before the stored watermark each incremental read starts. rasa.io scores a click as
+     * it arrives, then again in an overnight pass about 24 hours later that can mark more clicks suspect
+     * (`confidence` 0). Without this an action feed reads each event once, a few hours after it happens,
+     * and never sees the overnight flag. Re-read events update their rows in place (they are keyed on
+     * the event id).
+     */
+    rereadHours: z.number().int().positive().optional(),
     /**
      * RealityProbe `recordEnvelopeShape` verdict, materialized by the extractor: the per-record path to
      * unwrap BEFORE field mapping (e.g. `data` → `results[].data`). ABSENT means the verdict is
@@ -735,7 +750,15 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         // A parent-scoped read stamps the parent's id (`newsletter_id`), nested children included.
         const parentKey = this.fetchState.ParentKey;
         if (parentKey) for (const record of records) record[parentKey.Field] = parentKey.Value;
+        for (const record of records) this.ClearZeroDates(record);
         return records;
+    }
+
+    /** Replaces rasa.io's zero-date marker ({@link RASA_ZERO_DATE}) with null on a record's own fields. */
+    private ClearZeroDates(record: Record<string, unknown>): void {
+        for (const [field, value] of Object.entries(record)) {
+            if (typeof value === 'string' && RASA_ZERO_DATE.test(value)) record[field] = null;
+        }
     }
 
     /**
@@ -916,22 +939,24 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * The watermark to send. Without `maxLookbackDays` it is the stored watermark (or none). With it, the
-     * vendor's oldest accepted instant (`now − maxLookbackDays`) is sent on a first sync, so the vendor's
-     * seven-day default cannot truncate history, and replaces a stored watermark older than it, which the
-     * vendor would reject outright (HTTP 400) and stall the object. A clamp drops events between the old
-     * watermark and the window; the vendor no longer serves them, so the warning only records the gap.
+     * The watermark to send. Without `maxLookbackDays` it is the stored watermark (or none), moved back by
+     * the object's `rereadHours`. With it, the vendor's oldest accepted instant (`now − maxLookbackDays`)
+     * is sent on a first sync, so the vendor's seven-day default cannot truncate history, and replaces a
+     * watermark older than it, which the vendor would reject outright (HTTP 400) and stall the object. A
+     * clamp drops events between the old watermark and the window; the vendor no longer serves them, so
+     * the warning only records the gap.
      */
     private EffectiveWatermark(config: RasaObjectConfig): string | null {
+        const watermark = this.RereadFrom(this.currentWatermark, config);
         // A connection's own limit replaces the object default: rasa.io sets the limit per account.
         const days = config.maxLookbackDays ? (this.fetchState.Settings.maxLookbackDays ?? config.maxLookbackDays) : undefined;
-        if (!days) return this.currentWatermark;
+        if (!days) return watermark;
         // Rounded UP to the next UTC midnight: stays inside the window, and every page of a pass sends the same value.
         const floorMs = Math.ceil((Date.now() - days * DAY_MS) / DAY_MS) * DAY_MS;
         const floor = new Date(floorMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
-        if (!this.currentWatermark) return floor;
-        const stored = Date.parse(this.currentWatermark);
-        if (Number.isNaN(stored) || stored >= floorMs) return this.currentWatermark;
+        if (!watermark) return floor;
+        const stored = Date.parse(watermark);
+        if (Number.isNaN(stored) || stored >= floorMs) return watermark;
         if (!this.pendingWarnings.some(w => w.Code === 'WATERMARK_CLAMPED')) {
             this.pendingWarnings.push({
                 Code: 'WATERMARK_CLAMPED',
@@ -942,6 +967,19 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
             });
         }
         return floor;
+    }
+
+    /**
+     * The stored watermark moved back by the object's `rereadHours`, so events from those hours are read
+     * again (see {@link RasaObjectConfigSchema}). rasa.io's timestamps carry no offset and are UTC, so one
+     * without an offset is read as UTC. Unparseable or absent ⇒ returned unchanged.
+     */
+    private RereadFrom(watermark: string | null, config: RasaObjectConfig): string | null {
+        if (!watermark || !config.rereadHours) return watermark;
+        const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(watermark);
+        const ms = Date.parse(hasOffset ? watermark : `${watermark}Z`);
+        if (Number.isNaN(ms)) return watermark;
+        return this.IsoSeconds(ms - config.rereadHours * HOUR_MS);
     }
 
     // ── Fetch orchestration ──────────────────────────────────────────
