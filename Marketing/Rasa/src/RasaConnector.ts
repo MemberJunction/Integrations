@@ -127,6 +127,12 @@ const RasaConnectionConfigSchema = z.object({
     ClientSecret: z.string().min(1),
     /** Optional host override (self-hosted / proxy / test double). Defaults to the vendor host root. */
     BaseURL: z.string().url().optional(),
+    /**
+     * The rasa.io account to read, sent as `account_guid` when minting the token
+     * (`definitions.TokenCreateBody`). Needed when one client ID covers several accounts; a client ID
+     * that belongs to a single account leaves it unset.
+     */
+    AccountGuid: z.string().min(1).optional(),
 });
 
 /** Connection configuration parsed from the MJ Credential (or CompanyIntegration.Configuration). */
@@ -135,7 +141,8 @@ export type RasaConnectionConfig = z.infer<typeof RasaConnectionConfigSchema>;
 /**
  * Per-connection settings read from `CompanyIntegration.Configuration`, next to the engine's own keys
  * (`syncConcurrency`, `fetchTimeoutMs`, …). Each rasa.io account has its own history limit, so the
- * object-level `maxLookbackDays` is only the default.
+ * object-level `maxLookbackDays` is only the default. The connection's `accountGuid` belongs to the
+ * credential instead and is read with it ({@link RasaConnector.ConnectionAccountGuid}).
  */
 const RasaConnectionSettingsSchema = z.object({
     /** Overrides every object's declared `maxLookbackDays` for this connection. */
@@ -355,6 +362,8 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     /** Cached JWT + the epoch-ms at which it should be re-minted (idiosyncrasy #1). */
     private cachedToken: string | null = null;
     private tokenRefreshAt = 0;
+    /** Host, client ID and account the cached JWT was minted for; another combination mints its own. */
+    private cachedTokenKey: string | null = null;
 
     /**
      * Per-call fetch state. The base's hooks (`NormalizeResponse`, `ExtractPaginationInfo`,
@@ -461,9 +470,9 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     // ── Idiosyncrasy #1 — client-credentials token exchange ──────────
 
     /**
-     * `POST {host}/v2/tokens` with `{ grant_type: 'client_credentials', client_id, client_secret }`
-     * (`definitions.TokenCreateBody`); the JWT comes back as `access_token` with `expires_in` seconds
-     * (`definitions.ApiResponseTokenCreated`). Presenting it on each request is {@link BuildHeaders}.
+     * `POST {host}/v2/tokens` with `{ grant_type: 'client_credentials', client_id, client_secret }`, plus
+     * `account_guid` when the connection names its account (`definitions.TokenCreateBody`); the JWT comes
+     * back as `access_token` with `expires_in` seconds (`definitions.ApiResponseTokenCreated`). Presenting it on each request is {@link BuildHeaders}.
      */
     protected async Authenticate(
         companyIntegration: MJCompanyIntegrationEntity,
@@ -483,7 +492,8 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
      * and lists no form `consumes`, so the shared form-encoded `OAuth2TokenManager` is not used here.
      */
     private async MintToken(config: RasaConnectionConfig): Promise<string> {
-        if (this.cachedToken && Date.now() < this.tokenRefreshAt) {
+        const key = [this.HostOf(config), config.ClientId, config.AccountGuid ?? ''].join('\n');
+        if (this.cachedToken && this.cachedTokenKey === key && Date.now() < this.tokenRefreshAt) {
             return this.cachedToken;
         }
         const response = await fetch(`${this.HostOf(config)}${RASA_TOKEN_PATH}`, {
@@ -493,6 +503,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
                 grant_type: 'client_credentials',
                 client_id: config.ClientId,
                 client_secret: config.ClientSecret,
+                ...(config.AccountGuid ? { account_guid: config.AccountGuid } : {}),
             }),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
@@ -503,6 +514,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         const token = this.ReadTokenFromBody(body);
         if (!token) throw new Error('[rasa] token exchange succeeded but no access_token was present in the response');
         this.cachedToken = token;
+        this.cachedTokenKey = key;
         this.tokenRefreshAt = Date.now() + this.TokenLifetimeMs(body) - TOKEN_REFRESH_BUFFER_MS;
         return token;
     }
@@ -1808,19 +1820,44 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
 
     // ── Configuration parsing ────────────────────────────────────────
 
-    /** Credential record first (the supported path), CompanyIntegration.Configuration as the fallback. */
+    /**
+     * Credential record first (the supported path), CompanyIntegration.Configuration as the fallback. The
+     * connection's `accountGuid` setting wins over one on the credential, so connections sharing one
+     * credential can each read their own account.
+     */
     private async ParseConfig(
         companyIntegration: MJCompanyIntegrationEntity,
         contextUser?: UserInfo,
         provider?: IMetadataProvider,
     ): Promise<RasaConnectionConfig> {
+        let config: RasaConnectionConfig;
         if (companyIntegration.CredentialID) {
-            return this.ParseConfigFromCredential(companyIntegration.CredentialID, contextUser, provider);
+            config = await this.ParseConfigFromCredential(companyIntegration.CredentialID, contextUser, provider);
+        } else if (companyIntegration.Configuration) {
+            config = this.NormalizeConfigValues(JSON.parse(companyIntegration.Configuration) as Record<string, unknown>);
+        } else {
+            throw new Error('[rasa] connector requires either a CredentialID or a CompanyIntegration.Configuration JSON');
         }
-        if (companyIntegration.Configuration) {
-            return this.NormalizeConfigValues(JSON.parse(companyIntegration.Configuration) as Record<string, unknown>);
+        const account = this.ConnectionAccountGuid(companyIntegration);
+        return account ? { ...config, AccountGuid: account } : config;
+    }
+
+    /**
+     * The connection's `accountGuid` setting. A value that is set but unusable fails here rather than
+     * being dropped: a token minted without its account reads nothing, and every sync would succeed empty.
+     */
+    private ConnectionAccountGuid(ci: MJCompanyIntegrationEntity): string | undefined {
+        let raw: unknown;
+        try {
+            raw = ci.Configuration ? (JSON.parse(ci.Configuration) as Record<string, unknown>).accountGuid : undefined;
+        } catch {
+            return undefined;
         }
-        throw new Error('[rasa] connector requires either a CredentialID or a CompanyIntegration.Configuration JSON');
+        if (raw === undefined || raw === null) return undefined;
+        if (typeof raw !== 'string' || raw.trim().length === 0) {
+            throw new Error('[rasa] the connection setting accountGuid must be the rasa.io account GUID as a non-empty string');
+        }
+        return raw.trim();
     }
 
     private async ParseConfigFromCredential(
@@ -1848,6 +1885,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
             ClientId: read('clientid', 'client_id'),
             ClientSecret: read('clientsecret', 'client_secret'),
             BaseURL: WithScheme(read('baseurl', 'base_url', 'host')),
+            AccountGuid: read('accountguid', 'account_guid')?.trim() || undefined,
         });
         if (!parsed.success) {
             const missing = parsed.error.issues.map(i => i.path.join('.')).join(', ');
