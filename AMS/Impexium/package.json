@@ -1,6 +1,6 @@
 {
   "name": "@memberjunction/connector-impexium",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "MemberJunction Impexium connector.",
   "type": "module",
   "main": "dist/index.js",

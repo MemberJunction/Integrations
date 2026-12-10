@@ -1,5 +1,0 @@
----
-"@memberjunction/connector-rasa-io": patch
----
-
-rasa.io: re-read recent engagement events. On the newsletter, blast and sequence action feeds, `confidence` is 1 for a normal click and 0 when rasa.io judged it suspect (a link scanner, for example). rasa.io scores a click when it arrives and again overnight, about 24 hours later, and the overnight pass only adds suspect flags. Each action feed read its events once, a few hours after they happened, so it never saw that pass and kept suspect clicks at 1. The feeds now declare `rereadHours: 48`, and each sync starts 48 hours before the stored watermark; re-read events update their rows, which are keyed on the event id. rasa.io's `0000-00-00 00:00:00` marker on `can_email_updated` ("never changed since the contact was first received") is now stored as empty instead of an invalid date. Descriptions also say which fields rasa.io leaves empty: `can_email_message` is often empty, `list_id` is not on contact records, a blast's `start_date` is not its send time, and a blast's `subject` is empty (the subject line is in `subject_content`).

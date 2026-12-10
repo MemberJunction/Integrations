@@ -1,5 +1,16 @@
 # @memberjunction/connector-rasa-io
 
+## 3.1.0
+
+### Minor Changes
+
+- a185ad7: rasa.io: a connection can name the rasa.io account it reads (`accountGuid` in the connection's Configuration), so connections for several accounts can share one client ID that covers them all. The connector sends it as `account_guid` when it mints the token and keeps a separate token per account.
+- 50d32d8: rasa.io: per-person topics and sample queries. Two new objects read each newsletter's stored topic clouds (`/v2/insights/newsletter/{id}/topics`): Newsletter Contact Topic and Newsletter Contact Category, one row per newsletter, contact and topic (or category), with clicks, weight, first and last click and the week the cloud was built. `contact_id` is the cloud's `person_id`, which is the contact's rasa.io id, so each row joins to Contact for the email. A nested collection under a parent-scoped feed now gets its parent's id (`newsletter_id`) as well as its own parent key, and can carry other parent fields (`carryFields`). The connector also ships five approved queries in a `rasa.io` category that return the contact's email with topics, rolled-up interests, newsletter engagement and external IDs. Table and column descriptions now say that one contact id is shared across every table, and that how far back events go is set per account.
+
+### Patch Changes
+
+- add5566: rasa.io: re-read recent engagement events. On the newsletter, blast and sequence action feeds, `confidence` is 1 for a normal click and 0 when rasa.io judged it suspect (a link scanner, for example). rasa.io scores a click when it arrives and again overnight, about 24 hours later, and the overnight pass only adds suspect flags. Each action feed read its events once, a few hours after they happened, so it never saw that pass and kept suspect clicks at 1. The feeds now declare `rereadHours: 48`, and each sync starts 48 hours before the stored watermark; re-read events update their rows, which are keyed on the event id. rasa.io's `0000-00-00 00:00:00` marker on `can_email_updated` ("never changed since the contact was first received") is now stored as empty instead of an invalid date. Descriptions also say which fields rasa.io leaves empty: `can_email_message` is often empty, `list_id` is not on contact records, a blast's `start_date` is not its send time, and a blast's `subject` is empty (the subject line is in `subject_content`).
+
 ## 3.0.7
 
 ### Patch Changes
