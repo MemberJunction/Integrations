@@ -199,4 +199,71 @@ describe('RasaConnector v2 auth', () => {
         expect(read.url).toBe(`${HOST}/v2/lists?limit=1`);
         expect(read.headers.Authorization).toBe('Bearer jwt-1');
     });
+
+    describe('accountGuid: one client ID covering several accounts', () => {
+        const SIDECAR = 'acct-sidecar';
+        const BC = 'acct-bc';
+
+        /** A connection sharing the V2 credential and naming its account in its own settings. */
+        const connection = (account: unknown) => companyIntegration({ ...V2_CREDS, accountGuid: account as string });
+
+        beforeEach(() => {
+            let n = 0;
+            responder = () => jsonResponse(200, { access_token: `jwt-${++n}`, expires_in: 3600 });
+        });
+
+        it('sends account_guid only when the connection names an account', async () => {
+            await (new RasaConnector() as unknown as Internals).Authenticate(companyIntegration(V2_CREDS), user);
+            await (new RasaConnector() as unknown as Internals).Authenticate(connection(` ${SIDECAR} `), user);
+
+            expect(calls[0].body).not.toHaveProperty('account_guid');
+            expect(calls[1].body).toEqual({
+                grant_type: 'client_credentials',
+                client_id: 'client-abc',
+                client_secret: 'secret-xyz',
+                account_guid: SIDECAR,
+            });
+        });
+
+        it("prefers the connection's account over one stored on the credential", async () => {
+            const connector = new RasaConnector() as unknown as Internals;
+            const ci = companyIntegration({ ...V2_CREDS, account_guid: BC, accountGuid: SIDECAR });
+
+            await connector.Authenticate(ci, user);
+
+            expect(calls[0].body).toMatchObject({ account_guid: SIDECAR });
+        });
+
+        it('mints a separate token per account and reuses each one', async () => {
+            const connector = new RasaConnector() as unknown as Internals;
+
+            expect((await connector.Authenticate(connection(SIDECAR), user)).Token).toBe('jwt-1');
+            expect((await connector.Authenticate(connection(BC), user)).Token).toBe('jwt-2');
+            expect((await connector.Authenticate(connection(BC), user)).Token).toBe('jwt-2');
+
+            expect(tokenCalls().map(c => (c.body as { account_guid?: string }).account_guid)).toEqual([SIDECAR, BC]);
+        });
+
+        it('fails clearly on an unusable accountGuid instead of reading no account', async () => {
+            const connector = new RasaConnector() as unknown as Internals;
+
+            for (const bad of ['  ', 42]) {
+                const err = await connector.Authenticate(connection(bad), user).catch((e: Error) => e);
+                expect(String(err)).toContain('accountGuid must be the rasa.io account GUID');
+            }
+            expect(calls).toHaveLength(0);
+        });
+
+        it('TestConnection reads as the named account', async () => {
+            responder = call =>
+                call.url.endsWith('/v2/tokens')
+                    ? jsonResponse(200, { access_token: 'jwt-1', expires_in: 3600 })
+                    : jsonResponse(200, { results: [] });
+
+            const result = await new RasaConnector().TestConnection(connection(SIDECAR), user);
+
+            expect(result.Success).toBe(true);
+            expect(tokenCalls()[0].body).toMatchObject({ account_guid: SIDECAR });
+        });
+    });
 });

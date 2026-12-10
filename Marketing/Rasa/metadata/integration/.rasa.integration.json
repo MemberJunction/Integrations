@@ -9,7 +9,7 @@
       "NavigationBaseURL": "https://rasa.io",
       "Configuration": {
         "AuthFlow": "oauth2-client-credentials",
-        "AuthFlowNote": "v2 only (3.0.0; rasa.io directs integrations to v2, and the customer generates the client ID + secret in the rasa.io dashboard, replacing the legacy-dashboard v1 API key). POST /v2/tokens with a JSON body { grant_type: 'client_credentials', client_id, client_secret } (definitions.TokenCreateBody) returns { access_token, token_type: 'Bearer', expires_in } (definitions.ApiResponseTokenCreated). The connector caches the token until 60 s before expires_in and re-mints once on a 401. Super-user clients (account_guid / X-Account-GUID) are not used. The v1 username/password/API-key exchange (POST /v1/tokens) is no longer implemented.",
+        "AuthFlowNote": "v2 only (3.0.0; rasa.io directs integrations to v2, and the customer generates the client ID + secret in the rasa.io dashboard, replacing the legacy-dashboard v1 API key). POST /v2/tokens with a JSON body { grant_type: 'client_credentials', client_id, client_secret } (definitions.TokenCreateBody) returns { access_token, token_type: 'Bearer', expires_in } (definitions.ApiResponseTokenCreated). The connector caches the token until 60 s before expires_in and re-mints once on a 401. When the connection's Configuration sets accountGuid (a client ID that covers several accounts), the token request also sends it as account_guid, so the token reads that account; X-Account-GUID is not used. The v1 username/password/API-key exchange (POST /v1/tokens) is no longer implemented.",
         "AuthHeaderPattern": "Authorization: Bearer <jwt>",
         "AuthHeaderPatternNote": "The v2 spec's securityDefinitions.RasaToken names a custom 'rasa-token' header, but the live API rejects it: GET /v2/lists answers 401 with rasa-token alone and 200 with Authorization: Bearer (verified 2026-10-20 on api-dev.rasa.io).",
         "TokenExchangeEndpoint": {
@@ -7720,8 +7720,8 @@
       ]
     },
     "sync": {
-      "lastModified": "2026-10-20T17:03:00.946Z",
-      "checksum": "57d7f6cee2d10d637b55002e719845154cc455375205a86e696746f83582c014"
+      "lastModified": "2026-12-09T23:40:03.615Z",
+      "checksum": "8d8b71bea096a954494699e93eec4baae4e7c4c8cb738a9a05c5cea828dcd76b"
     }
   }
 ]
