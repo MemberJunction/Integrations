@@ -3,8 +3,8 @@
   "manifestVersion": 1,
   "name": "connector-sfmc",
   "displayName": "Salesforce Marketing Cloud Engagement Connector",
-  "description": "Salesforce Marketing Cloud ENGAGEMENT (formerly ExactTarget) \u2014 not Marketing Cloud Next, Pardot, Intelligence or Personalization. Dual transport: the SOAP partner API (Retrieve/ContinueRequest) and the REST API, chosen per object from metadata. 225 objects / 3,786 fields \u2014 subscribers, lists, Data Extensions, sends and triggered sends, automations, journeys, tracking events, assets, accounts. OAuth2 client-credentials via an Installed Package; base URIs come from the token response, never baked.",
-  "version": "1.0.0",
+  "description": "Salesforce Marketing Cloud ENGAGEMENT (formerly ExactTarget) — not Marketing Cloud Next, Pardot, Intelligence or Personalization. Dual transport: the SOAP partner API (Retrieve/ContinueRequest) and the REST API, chosen per object from metadata. 225 objects / 3,786 fields — subscribers, lists, Data Extensions, sends and triggered sends, automations, journeys, tracking events, assets, accounts. OAuth2 client-credentials via an Installed Package; base URIs come from the token response, never baked.",
+  "version": "1.0.1",
   "license": "ISC",
   "icon": "fa-solid fa-cloud",
   "publisher": {

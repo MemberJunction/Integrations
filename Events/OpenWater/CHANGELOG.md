@@ -1,5 +1,11 @@
 # @memberjunction/connector-openwater
 
+## 1.4.2
+
+### Patch Changes
+
+- 224b6f5: Wire `1,570` declared DAG-safe scalar `Configuration.ReferencedType` foreign-key relationships (`RelatedIntegrationObjectID` `@lookup` references and `RelatedIntegrationObjectFieldName`) across Salesforce (`1,509`), Fonteva (`56`), OpenWater (`3`), Impexium (`1`), and HigherLogicThriveCommunity (`1`) with paired SQL Server and PostgreSQL delta migrations (`V202611161330`). Migrations match by `(LOWER(Integration.Name), IntegrationObject.Name, IntegrationObjectField.Name)` and backfill `RelatedIntegrationObjectFieldName` when discovery already populated `RelatedIntegrationObjectID`. Also keeps live Salesforce `/describe` discovery DAG-safe (excluding `CreatedById`/`LastModifiedById`, polymorphic multi-target lookups, and multi-object cycle back-edges while preserving self-references, reading per-connection catalog edges via `GetRelatedIntegrationObjectIDs` when available, and handling pre-existing catalog cycles without stripping valid parent edges), clears two invalid SFMC `ReferencedType` metadata hints (`AutomationActivity.Sequence`, `AutomationNotification.Address`) via `JSON_MODIFY`/`jsonb` so other `Configuration` keys stay intact, removes unused legacy `metadata/additionalSchemaInfo.json` slices across 14 connectors, and adds a permanent CI lint gate (`lint:declared-fks`) in `pr.yml` and `release.yml`.
+
 ## 1.4.1
 
 ### Patch Changes
@@ -139,7 +145,7 @@
 
   Six OpenWater migrations resolved the integration with
 
-            JOIN "__mj"."Integration" i ON i."Name" = 'openwater'
+              JOIN "__mj"."Integration" i ON i."Name" = 'openwater'
 
   while the Integration row is named `OpenWater`. SQL Server's default collation is case-INSENSITIVE,
   so the predicate matched there and every row landed. PostgreSQL compares strings case-SENSITIVELY, so
