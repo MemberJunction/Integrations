@@ -819,6 +819,11 @@ describe('FetchChanges — nested-field promotion from metadata', () => {
         },
     };
     const loginEvent = { id: 56351, post_id: 0, post_type: '', meta: { ams_id: '', LoginPageURL: 'https://example.org/' } };
+    // A logged-out visitor who arrived through a link carrying ?nfid= (logged by a site-specific plugin, not by a WordPress user).
+    const nfidEvent = {
+        id: 56352, post_id: 1728, post_type: 'page', username: 'nfid:00000000-0000-4000-8000-000000000004',
+        meta: { nfid: '00000000-0000-4000-8000-000000000004', PostUrl: 'https://example.org/events/?nfid=00000000-0000-4000-8000-000000000004' },
+    };
 
     function promotingConnector(): MockedWordPressConnector {
         const c = makeConnector();
@@ -835,6 +840,7 @@ describe('FetchChanges — nested-field promotion from metadata', () => {
             promote('post_title', 'meta.PostTitle'),
             promote('post_date', 'meta.PostDate'),
             promote('editor_link', 'meta.EditorLinkPost'),
+            promote('nfid', 'meta.nfid'),
         ]);
         return c;
     }
@@ -850,6 +856,17 @@ describe('FetchChanges — nested-field promotion from metadata', () => {
         expect(f['post_title']).toBe('Tips & Tricks – Part 1');
         expect(f['post_date']).toBe('2023-12-12 14:06:52');
         expect(f['editor_link']).toBe('https://example.org/wp-admin/post.php?post=1728&action=edit');
+    });
+
+    it('lifts a logged-out visitor\'s nfid into its own field, leaving ams_id empty', async () => {
+        const c = promotingConnector();
+        c.Canned.push({ response: ok([viewedEvent, nfidEvent], { 'x-wp-totalpages': '1' }) });
+        const result = await c.FetchChanges(fetchCtx({ ObjectName: 'ActivityLogEvent' }));
+        const [member, visitor] = result.Records.map(r => r.Fields);
+        expect(visitor['nfid']).toBe('00000000-0000-4000-8000-000000000004');
+        expect(visitor['ams_id']).toBeNull();
+        expect(member['nfid']).toBeNull();
+        expect(member['ams_id']).toBe('2560888f-b9cf-416f-875b-b5d2bdfdbe7a');
     });
 
     it('keeps the full meta object, so keys that are not promoted are not lost', async () => {

@@ -68,6 +68,13 @@ const DEFAULT_TOKEN_TTL_MS = 45 * 60 * 1000;
 const TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/**
+ * rasa.io's "never changed since the record was first received" marker on date fields
+ * (`can_email_updated`). It is not a date, so it is stored as empty.
+ */
+const RASA_ZERO_DATE = /^0000-00-00(?:[ T]00:00:00)?$/;
 
 /** Per-request timeout. */
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -120,6 +127,12 @@ const RasaConnectionConfigSchema = z.object({
     ClientSecret: z.string().min(1),
     /** Optional host override (self-hosted / proxy / test double). Defaults to the vendor host root. */
     BaseURL: z.string().url().optional(),
+    /**
+     * The rasa.io account to read, sent as `account_guid` when minting the token
+     * (`definitions.TokenCreateBody`). Needed when one client ID covers several accounts; a client ID
+     * that belongs to a single account leaves it unset.
+     */
+    AccountGuid: z.string().min(1).optional(),
 });
 
 /** Connection configuration parsed from the MJ Credential (or CompanyIntegration.Configuration). */
@@ -128,7 +141,8 @@ export type RasaConnectionConfig = z.infer<typeof RasaConnectionConfigSchema>;
 /**
  * Per-connection settings read from `CompanyIntegration.Configuration`, next to the engine's own keys
  * (`syncConcurrency`, `fetchTimeoutMs`, …). Each rasa.io account has its own history limit, so the
- * object-level `maxLookbackDays` is only the default.
+ * object-level `maxLookbackDays` is only the default. The connection's `accountGuid` belongs to the
+ * credential instead and is read with it ({@link RasaConnector.ConnectionAccountGuid}).
  */
 const RasaConnectionSettingsSchema = z.object({
     /** Overrides every object's declared `maxLookbackDays` for this connection. */
@@ -166,6 +180,14 @@ const RasaObjectConfigSchema = z.object({
      */
     maxLookbackDays: z.number().int().positive().optional(),
     /**
+     * How many hours before the stored watermark each incremental read starts. rasa.io scores a click as
+     * it arrives, then again in an overnight pass about 24 hours later that can mark more clicks suspect
+     * (`confidence` 0). Without this an action feed reads each event once, a few hours after it happens,
+     * and never sees the overnight flag. Re-read events update their rows in place (they are keyed on
+     * the event id).
+     */
+    rereadHours: z.number().int().positive().optional(),
+    /**
      * RealityProbe `recordEnvelopeShape` verdict, materialized by the extractor: the per-record path to
      * unwrap BEFORE field mapping (e.g. `data` → `results[].data`). ABSENT means the verdict is
      * `flat`-or-unverified for this object and the connector MUST NOT unwrap (see NormalizeResponse).
@@ -191,6 +213,8 @@ const RasaObjectConfigSchema = z.object({
             parentKeyField: z.string(),
             nesting: z.array(z.string()).min(1),
             childKeyField: z.string().optional(),
+            /** Other parent fields copied onto each child (a topic cloud's `effective_date`). */
+            carryFields: z.array(z.string()).optional(),
         })
         .optional(),
 }).passthrough();
@@ -250,6 +274,8 @@ interface RasaNestedChild {
     /** The parent's key field (`id`) and the child field that receives it (`contact_id`). */
     ParentKeyField: string;
     ChildKeyField: string;
+    /** Parent fields copied onto each child under the same name. */
+    CarryFields: string[];
 }
 
 /** Everything one fetch call publishes for the base's object-less hooks to read back. */
@@ -336,6 +362,8 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     /** Cached JWT + the epoch-ms at which it should be re-minted (idiosyncrasy #1). */
     private cachedToken: string | null = null;
     private tokenRefreshAt = 0;
+    /** Host, client ID and account the cached JWT was minted for; another combination mints its own. */
+    private cachedTokenKey: string | null = null;
 
     /**
      * Per-call fetch state. The base's hooks (`NormalizeResponse`, `ExtractPaginationInfo`,
@@ -442,9 +470,9 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     // ── Idiosyncrasy #1 — client-credentials token exchange ──────────
 
     /**
-     * `POST {host}/v2/tokens` with `{ grant_type: 'client_credentials', client_id, client_secret }`
-     * (`definitions.TokenCreateBody`); the JWT comes back as `access_token` with `expires_in` seconds
-     * (`definitions.ApiResponseTokenCreated`). Presenting it on each request is {@link BuildHeaders}.
+     * `POST {host}/v2/tokens` with `{ grant_type: 'client_credentials', client_id, client_secret }`, plus
+     * `account_guid` when the connection names its account (`definitions.TokenCreateBody`); the JWT comes
+     * back as `access_token` with `expires_in` seconds (`definitions.ApiResponseTokenCreated`). Presenting it on each request is {@link BuildHeaders}.
      */
     protected async Authenticate(
         companyIntegration: MJCompanyIntegrationEntity,
@@ -464,7 +492,8 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
      * and lists no form `consumes`, so the shared form-encoded `OAuth2TokenManager` is not used here.
      */
     private async MintToken(config: RasaConnectionConfig): Promise<string> {
-        if (this.cachedToken && Date.now() < this.tokenRefreshAt) {
+        const key = [this.HostOf(config), config.ClientId, config.AccountGuid ?? ''].join('\n');
+        if (this.cachedToken && this.cachedTokenKey === key && Date.now() < this.tokenRefreshAt) {
             return this.cachedToken;
         }
         const response = await fetch(`${this.HostOf(config)}${RASA_TOKEN_PATH}`, {
@@ -474,6 +503,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
                 grant_type: 'client_credentials',
                 client_id: config.ClientId,
                 client_secret: config.ClientSecret,
+                ...(config.AccountGuid ? { account_guid: config.AccountGuid } : {}),
             }),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
@@ -484,6 +514,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         const token = this.ReadTokenFromBody(body);
         if (!token) throw new Error('[rasa] token exchange succeeded but no access_token was present in the response');
         this.cachedToken = token;
+        this.cachedTokenKey = key;
         this.tokenRefreshAt = Date.now() + this.TokenLifetimeMs(body) - TOKEN_REFRESH_BUFFER_MS;
         return token;
     }
@@ -721,13 +752,25 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
      */
     protected NormalizeResponse(rawBody: unknown, responseDataKey: string | null): Record<string, unknown>[] {
         const ctx = this.responseCtx;
-        if (ctx?.NestedChild) return this.ExtractNestedChildren(rawBody, ctx.NestedChild);
-        const path = ctx ? ctx.DataPath : responseDataKey;
-        const records = this.ExtractByPath(rawBody, path);
-        if (ctx && !ctx.UnwrapDeclared) this.FlagUndeclaredEnvelope(ctx.ObjectName, records);
+        let records: Record<string, unknown>[];
+        if (ctx?.NestedChild) {
+            records = this.ExtractNestedChildren(rawBody, ctx.NestedChild);
+        } else {
+            records = this.ExtractByPath(rawBody, ctx ? ctx.DataPath : responseDataKey);
+            if (ctx && !ctx.UnwrapDeclared) this.FlagUndeclaredEnvelope(ctx.ObjectName, records);
+        }
+        // A parent-scoped read stamps the parent's id (`newsletter_id`), nested children included.
         const parentKey = this.fetchState.ParentKey;
         if (parentKey) for (const record of records) record[parentKey.Field] = parentKey.Value;
+        for (const record of records) this.ClearZeroDates(record);
         return records;
+    }
+
+    /** Replaces rasa.io's zero-date marker ({@link RASA_ZERO_DATE}) with null on a record's own fields. */
+    private ClearZeroDates(record: Record<string, unknown>): void {
+        for (const [field, value] of Object.entries(record)) {
+            if (typeof value === 'string' && RASA_ZERO_DATE.test(value)) record[field] = null;
+        }
     }
 
     /**
@@ -741,8 +784,10 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         for (const parent of this.ExtractByPath(rawBody, nested.ParentPath)) {
             const key = parent[nested.ParentKeyField];
             if (key == null || key === '') continue;
+            const carried: Record<string, unknown> = {};
+            for (const field of nested.CarryFields) carried[field] = parent[field];
             for (const child of this.ExtractByPath(parent, nested.ChildPath)) {
-                children.push({ ...child, [nested.ChildKeyField]: key });
+                children.push({ ...child, ...carried, [nested.ChildKeyField]: key });
             }
         }
         return children;
@@ -906,22 +951,24 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * The watermark to send. Without `maxLookbackDays` it is the stored watermark (or none). With it, the
-     * vendor's oldest accepted instant (`now − maxLookbackDays`) is sent on a first sync, so the vendor's
-     * seven-day default cannot truncate history, and replaces a stored watermark older than it, which the
-     * vendor would reject outright (HTTP 400) and stall the object. A clamp drops events between the old
-     * watermark and the window; the vendor no longer serves them, so the warning only records the gap.
+     * The watermark to send. Without `maxLookbackDays` it is the stored watermark (or none), moved back by
+     * the object's `rereadHours`. With it, the vendor's oldest accepted instant (`now − maxLookbackDays`)
+     * is sent on a first sync, so the vendor's seven-day default cannot truncate history, and replaces a
+     * watermark older than it, which the vendor would reject outright (HTTP 400) and stall the object. A
+     * clamp drops events between the old watermark and the window; the vendor no longer serves them, so
+     * the warning only records the gap.
      */
     private EffectiveWatermark(config: RasaObjectConfig): string | null {
+        const watermark = this.RereadFrom(this.currentWatermark, config);
         // A connection's own limit replaces the object default: rasa.io sets the limit per account.
         const days = config.maxLookbackDays ? (this.fetchState.Settings.maxLookbackDays ?? config.maxLookbackDays) : undefined;
-        if (!days) return this.currentWatermark;
+        if (!days) return watermark;
         // Rounded UP to the next UTC midnight: stays inside the window, and every page of a pass sends the same value.
         const floorMs = Math.ceil((Date.now() - days * DAY_MS) / DAY_MS) * DAY_MS;
         const floor = new Date(floorMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
-        if (!this.currentWatermark) return floor;
-        const stored = Date.parse(this.currentWatermark);
-        if (Number.isNaN(stored) || stored >= floorMs) return this.currentWatermark;
+        if (!watermark) return floor;
+        const stored = Date.parse(watermark);
+        if (Number.isNaN(stored) || stored >= floorMs) return watermark;
         if (!this.pendingWarnings.some(w => w.Code === 'WATERMARK_CLAMPED')) {
             this.pendingWarnings.push({
                 Code: 'WATERMARK_CLAMPED',
@@ -932,6 +979,19 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
             });
         }
         return floor;
+    }
+
+    /**
+     * The stored watermark moved back by the object's `rereadHours`, so events from those hours are read
+     * again (see {@link RasaObjectConfigSchema}). rasa.io's timestamps carry no offset and are UTC, so one
+     * without an offset is read as UTC. Unparseable or absent ⇒ returned unchanged.
+     */
+    private RereadFrom(watermark: string | null, config: RasaObjectConfig): string | null {
+        if (!watermark || !config.rereadHours) return watermark;
+        const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(watermark);
+        const ms = Date.parse(hasOffset ? watermark : `${watermark}Z`);
+        if (Number.isNaN(ms)) return watermark;
+        return this.IsoSeconds(ms - config.rereadHours * HOUR_MS);
     }
 
     // ── Fetch orchestration ──────────────────────────────────────────
@@ -1312,6 +1372,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
             ChildPath: childPath,
             ParentKeyField: inject.parentKeyField,
             ChildKeyField: inject.childKeyField,
+            CarryFields: inject.carryFields ?? [],
         };
     }
 
@@ -1759,19 +1820,44 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
 
     // ── Configuration parsing ────────────────────────────────────────
 
-    /** Credential record first (the supported path), CompanyIntegration.Configuration as the fallback. */
+    /**
+     * Credential record first (the supported path), CompanyIntegration.Configuration as the fallback. The
+     * connection's `accountGuid` setting wins over one on the credential, so connections sharing one
+     * credential can each read their own account.
+     */
     private async ParseConfig(
         companyIntegration: MJCompanyIntegrationEntity,
         contextUser?: UserInfo,
         provider?: IMetadataProvider,
     ): Promise<RasaConnectionConfig> {
+        let config: RasaConnectionConfig;
         if (companyIntegration.CredentialID) {
-            return this.ParseConfigFromCredential(companyIntegration.CredentialID, contextUser, provider);
+            config = await this.ParseConfigFromCredential(companyIntegration.CredentialID, contextUser, provider);
+        } else if (companyIntegration.Configuration) {
+            config = this.NormalizeConfigValues(JSON.parse(companyIntegration.Configuration) as Record<string, unknown>);
+        } else {
+            throw new Error('[rasa] connector requires either a CredentialID or a CompanyIntegration.Configuration JSON');
         }
-        if (companyIntegration.Configuration) {
-            return this.NormalizeConfigValues(JSON.parse(companyIntegration.Configuration) as Record<string, unknown>);
+        const account = this.ConnectionAccountGuid(companyIntegration);
+        return account ? { ...config, AccountGuid: account } : config;
+    }
+
+    /**
+     * The connection's `accountGuid` setting. A value that is set but unusable fails here rather than
+     * being dropped: a token minted without its account reads nothing, and every sync would succeed empty.
+     */
+    private ConnectionAccountGuid(ci: MJCompanyIntegrationEntity): string | undefined {
+        let raw: unknown;
+        try {
+            raw = ci.Configuration ? (JSON.parse(ci.Configuration) as Record<string, unknown>).accountGuid : undefined;
+        } catch {
+            return undefined;
         }
-        throw new Error('[rasa] connector requires either a CredentialID or a CompanyIntegration.Configuration JSON');
+        if (raw === undefined || raw === null) return undefined;
+        if (typeof raw !== 'string' || raw.trim().length === 0) {
+            throw new Error('[rasa] the connection setting accountGuid must be the rasa.io account GUID as a non-empty string');
+        }
+        return raw.trim();
     }
 
     private async ParseConfigFromCredential(
@@ -1799,6 +1885,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
             ClientId: read('clientid', 'client_id'),
             ClientSecret: read('clientsecret', 'client_secret'),
             BaseURL: WithScheme(read('baseurl', 'base_url', 'host')),
+            AccountGuid: read('accountguid', 'account_guid')?.trim() || undefined,
         });
         if (!parsed.success) {
             const missing = parsed.error.issues.map(i => i.path.join('.')).join(', ');

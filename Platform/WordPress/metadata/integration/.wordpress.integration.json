@@ -39823,6 +39823,32 @@
                 "primaryKey": {
                   "ID": "5813E24E-EF72-4195-B8D6-D19D24307721"
                 }
+              },
+              {
+                "fields": {
+                  "Name": "nfid",
+                  "DisplayName": "NFID",
+                  "Description": "The ID passed in a link's nfid URL parameter (for example a member ID an email newsletter adds to its links), promoted from meta.nfid. Present only when the site's own logging records it for logged-out visitors who arrive through such a link; null otherwise. Logged-in members are identified by ams_id instead.",
+                  "Type": "String",
+                  "Length": 100,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "AllowsNull": true,
+                  "Status": "Active",
+                  "Sequence": 26,
+                  "Configuration": {
+                    "contexts": [
+                      "view"
+                    ],
+                    "promoteFrom": "meta.nfid"
+                  },
+                  "IntegrationObjectID": "@parent:ID"
+                },
+                "primaryKey": {
+                  "ID": "3D0BFC87-296E-42E6-B364-0E49739314DA"
+                }
               }
             ]
           },

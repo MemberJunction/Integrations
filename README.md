@@ -270,7 +270,7 @@ Every pull request to `next` or `main` is verified against **16 automated qualit
 <!-- BEGIN GENERATED CONNECTOR DIRECTORY -->
 
 > **Auto-maintained by CI** (`scripts/build-readme-directory.mjs`) from [`connectors-catalog.json`](./connectors-catalog.json), [`scripts/connector-publish-scope.json`](./scripts/connector-publish-scope.json), and per-connector metadata.
-> **55 published Open App connectors** across **8 categories** (5,625+ declared integration objects, plus live-introspected database/CRM schemas), **4 shared/base packages**, and **7 held connectors**.
+> **55 published Open App connectors** across **8 categories** (5,626+ declared integration objects, plus live-introspected database/CRM schemas), **4 shared/base packages**, and **7 held connectors**.
 
 [**AMS** (11)](#ams--association-management-systems) · [**CRM** (5)](#crm--customer-relationship-management--fundraising) · [**Events** (6)](#events--conferences-registration-abstracts--awards) · [**Finance** (5)](#finance--accounting-erp-billing--payments) · [**LMS** (3)](#lms--learning-management--credentialing) · [**Marketing** (9)](#marketing--email-automation-engagement--analytics) · [**PM** (2)](#pm--project--time-management) · [**Platform** (14)](#platform--community-content-support-databases--data-warehouses) · [**Shared & Primitives** (4)](#shared-libraries--platform-primitives) · [**Held / In Development** (7)](#held--in-development-connectors)
 
@@ -348,10 +348,10 @@ Campaigns, mailings, subscribers, recipient-level sends/opens/clicks/bounces, li
 | [**Constant Contact**](./Marketing/ConstantContact) | `@memberjunction/connector-constant-contact` | `2.0.2` | 65 | [🟢 Live-vendor](./Marketing/ConstantContact/docs/SUPPORT.md) · [Setup](./Marketing/ConstantContact/docs/credential-setup.html) | Contacts, lists, tags, segments, custom fields, campaigns and campaign reporting. |
 | [**Google Analytics 4**](./Marketing/GA4) | `@memberjunction/connector-ga4` | `0.2.3` | 3 | [🟢 Live-vendor](./Marketing/GA4/docs/SUPPORT.md) | Daily page performance and campaign traffic, at both campaign and content grain. |
 | [**Higher Logic Marketing Enterprise (MagnetMail)**](./Marketing/MagnetMail) | `@memberjunction/connector-magnetmail` | `3.1.0` | 47 | [🧪 Mock-only](./Marketing/MagnetMail/docs/SUPPORT.md) | Recipients, groups, messages, tracking and unsubscribes from Higher Logic Marketing Enterprise. |
-| [**Higher Logic Thrive Marketing Professional**](./Marketing/Informz) | `@memberjunction/connector-informz` | `0.3.0` | 70 | [🥇 Production-live](./Marketing/Informz/docs/SUPPORT.md) | Higher Logic Thrive Marketing Professional (formerly Informz) is an email-marketing platform used by associations. |
+| [**Higher Logic Thrive Marketing Professional**](./Marketing/Informz) | `@memberjunction/connector-informz` | `0.3.0` | 69 | [🥇 Production-live](./Marketing/Informz/docs/SUPPORT.md) | Higher Logic Thrive Marketing Professional (formerly Informz) is an email-marketing platform for associations. |
 | [**Mailchimp**](./Marketing/Mailchimp) | `@memberjunction/connector-mailchimp` | `2.0.2` | 76 | [🟢 Live-vendor](./Marketing/Mailchimp/docs/SUPPORT.md) · [Setup](./Marketing/Mailchimp/docs/credential-setup.html) | Campaigns, contacts, lists and automation workflows from Mailchimp. |
 | [**PropFuel**](./Marketing/PropFuel) | `@memberjunction/connector-propfuel` | `1.2.5` | 1 | [🟢 Live-vendor](./Marketing/PropFuel/docs/SUPPORT.md) · [Setup](./Marketing/PropFuel/docs/credential-setup.html) | Member insight and engagement results, delivered as an hourly data export feed. |
-| [**rasa.io**](./Marketing/Rasa) | `@memberjunction/connector-rasa-io` | `3.0.7` | 23 | [🟡 Baseline](./Marketing/Rasa/docs/SUPPORT.md) | Subscribers and their actions, topics, sends and attributes, plus newsletter content. |
+| [**rasa.io**](./Marketing/Rasa) | `@memberjunction/connector-rasa-io` | `3.0.7` | 25 | [🟡 Baseline](./Marketing/Rasa/docs/SUPPORT.md) | Subscribers and their actions, topics, sends and attributes, plus newsletter content. |
 | [**Reply.io**](./Marketing/Reply) | `@memberjunction/connector-reply` | `1.0.2` | 84 | [🟢 Live-vendor](./Marketing/Reply/docs/SUPPORT.md) | Contacts, accounts, sequences, outreach channels, tasks and inbox activity. |
 | [**Salesforce Marketing Cloud Engagement**](./Marketing/SFMC) | `@memberjunction/connector-sfmc` | `1.0.0` | 225 | [🧪 Mock-only](./Marketing/SFMC/docs/SUPPORT.md) | Salesforce Marketing Cloud Engagement (ExactTarget/Fuel) — dual REST+SOAP marketing platform: Data Extensions, Contacts, Journeys, Content Builder, Transactional… |
 
@@ -403,12 +403,12 @@ Present in the repository under `scripts/connector-publish-scope.json` (`hold`) 
 | Connector | Category | Package | Docs & Evidence | Description |
 |-----------|----------|---------|-----------------|-------------|
 | [**Aptify**](./AMS/Aptify) | AMS | `@memberjunction/connector-aptify` | — | Aptify (Community Brands / Momentive Software) Web Services API connector. |
+| [**Slayte**](./AMS/Slayte) | AMS | `@memberjunction/connector-slayte` | [🧪 Mock-only](./AMS/Slayte/docs/SUPPORT.md) · [Setup](./AMS/Slayte/docs/credential-setup.html) | Slayte AMS connector for MemberJunction — read-only sync for Individuals and Organizations (via Shared CRM Queries), Committees, Directories, and Events via the Slayte REST API v2. |
 | [**Wicket**](./AMS/Wicket) | AMS | `@memberjunction/connector-wicket` | — | Wicket membership management platform integration for syncing people, organizations, memberships, groups, connections, and contact information via JSON:API |
 | [**YourMembership**](./AMS/YourMembership) | AMS | `@memberjunction/connector-yourmembership` | — | YourMembership AMS integration for syncing members, membership types, events, and registrations |
 | [**Whova**](./Events/Whova) | Events | `@memberjunction/connector-whova` | — | Whova events / conference-management connector. |
 | [**Sage Intacct**](./Finance/SageIntacct) | Finance | `@memberjunction/connector-sage-intacct` | [🟡 Honest-NA](./Finance/SageIntacct/docs/SUPPORT.md) | General ledger, accounts payable and receivable, and dimensional financial data. |
 | [**Reach360**](./LMS/Reach360) | LMS | `@memberjunction/connector-reach360` | — | Reach 360 is Articulate's lightweight cloud LMS. |
-| [**MemberJunction to MemberJunction**](./Platform/MJtoMJ) | Platform | `@memberjunction/connector-mj-to-mj` | [⚙️ Synthetic-local](./Platform/MJtoMJ/docs/SUPPORT.md) · [Setup](./Platform/MJtoMJ/docs/credential-setup.html) | Replicate data between two MemberJunction instances. |
 
 <!-- END GENERATED CONNECTOR DIRECTORY -->
 

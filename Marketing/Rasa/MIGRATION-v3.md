@@ -156,9 +156,12 @@ example at its limit of 5,000 batches per object. An interrupted backfill then r
 finished window. On MJ 5.x an interrupted run saves no watermark, so a very large backfill has to
 finish in one run.
 
-**One connection per account.** Each rasa.io account needs its own connection, because each v2 client ID and
-secret belongs to one account. Parents are read from the connection's own record maps, so connections on one
-database don't read each other's newsletters. (The base connector reads the first entity map with that
+**One connection per account.** Each rasa.io account needs its own connection. A client ID and secret
+usually belong to one account. When rasa.io sets one up to cover several accounts, the connections can share
+one credential and each sets `accountGuid` to the account it reads; the connector sends it as `account_guid`
+when it mints the token. Without it, such a client ID's token reads no account and every object comes back
+empty. Parents are read from the connection's own record maps, so connections on one database don't read
+each other's newsletters. (The base connector reads the first entity map with that
 object name in the database, whichever connection it belongs to.)
 
 **Per-connection settings** in `CompanyIntegration.Configuration`, next to the engine's `syncConcurrency`
@@ -168,6 +171,7 @@ and `fetchTimeoutMs`:
 |---|---|---|
 | `maxLookbackDays` | each object's own (725 on the action feeds) | How far back the action feeds go. Set it when rasa.io has raised the account's limit; a value past the account's limit fails with HTTP 400. |
 | `historyWindowDays` | 90 | Width of one window on the action feeds. |
+| `accountGuid` | none | The rasa.io account GUID this connection reads, for a client ID that covers several accounts (3.1.0). |
 
 A connection with `maxLookbackDays` set reads that much history on its first full sync. One already synced
 only goes further back on a full sync ("Sync all history").
@@ -187,6 +191,29 @@ was set on 54,287. `/v2/contacts` still sends `identifiers`, so Contact is uncha
 **Upgrading an existing install:** apply the migration and refresh the connection's tables. The refresh adds
 the two columns where discovery hadn't already, and changes no keys, so no table is emptied. The contact feeds
 are full pulls, so the next sync fills every row.
+
+## 4e. Per-person topics and sample queries
+
+rasa.io builds a topic cloud for each subscriber of a newsletter from the articles they clicked
+(`/v2/insights/newsletter/{id}/topics`). Two new objects read it, one row per newsletter, contact and topic
+(or category):
+
+- **Newsletter Contact Topic** and **Newsletter Contact Category**: `newsletter_id`, `contact_id`, `topic`,
+  `num_clicks`, `weight` (the topic's share of the contact's clicks), `first_click`, `last_click` and
+  `effective_date` (the week the cloud was built). Only contacts who have clicked have rows.
+- `contact_id` is the cloud's `person_id`. It is the contact's one rasa.io id, the same value as `Contact.id`
+  and `Newsletter Contact.id` (on one production install all 28,000 Newsletter Contact ids were Contact ids),
+  so a topic row joins to Contact for the email.
+- rasa.io rebuilds the clouds weekly and serves only the latest build. These objects are full pulls; filter
+  on the newest `effective_date` if older rows linger.
+
+The connector also ships five approved queries in a `rasa.io` query category, each returning the contact's
+email: topics per newsletter, topics and categories rolled up across newsletters, opens and clicks per
+contact and newsletter, and contacts' IDs in other systems. They read the tables from the `rasa` schema; pass
+`IntegrationSchema` to read another.
+
+**Upgrading an existing install:** apply the migration, then refresh the connection's tables and select the
+two new objects. Nothing existing changes. The queries are usable once the tables exist.
 
 ## 5. Actions: 12 disabled, 6 added
 
