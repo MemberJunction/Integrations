@@ -1,0 +1,5 @@
+---
+"@memberjunction/connector-rasa-io": patch
+---
+
+rasa.io: catalog field types the schema builder understands. Forty numeric fields (IDs, `order`, `timestamp`, `confidence`, `num_clicks`, …) were typed `int`, which MJ 6.2's integration schema builder does not recognize, so landing tables built from the catalog stored them as `NVARCHAR(MAX)`: they sorted as text and their soft-FK indexes were skipped. They are now typed `integer` (`INT` / `INTEGER`), which MJ `next` already maps `int` to. `url`, `title` and `email_subject` on the newsletter, blast and sequence action feeds are now `text`: as `string` with no length they got 255 characters, and tracked links run longer, so the engine skipped those click events (it skips a record whose value does not fit rather than truncating it). `weight` on Newsletter Contact Topic and Category (a share between 0 and 1) now declares scale 6 instead of the default 2. On an install whose tables already exist, schema evolution would alter these columns to the new types on its next run; check that existing values convert before running it. Package and app descriptions now list the 25 v2 objects.
