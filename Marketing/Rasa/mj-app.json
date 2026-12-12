@@ -3,7 +3,7 @@
   "manifestVersion": 1,
   "name": "connector-rasa-io",
   "displayName": "rasa.io Connector",
-  "description": "rasa.io newsletter and audience-engagement platform. Syncs subscribers (persons and their actions, topics, sends and attributes), newsletter content (posts, content pool, communities) and the v2 messaging/list surface via the rasa.io REST API.",
+  "description": "rasa.io newsletter and audience-engagement platform. Syncs contacts, lists, newsletters, blasts, sequences, segments and subscription types, plus newsletter/blast/sequence engagement events (opens, clicks, deliveries) and per-contact topics and categories, via the rasa.io v2 REST API.",
   "version": "3.1.0",
   "license": "ISC",
   "icon": "fa-solid fa-newspaper",

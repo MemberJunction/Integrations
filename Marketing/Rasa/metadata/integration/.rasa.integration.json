@@ -203,7 +203,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "rasa.io list ID.",
-                  "Type": "string",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -218,8 +218,8 @@
                   "ID": "12AF0820-DD28-490C-95D1-C7A2AD0DF0F9"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:10.485Z",
-                  "checksum": "81034f8c0aa334dee8816992f17904bc3fa227b95bbeeff19a3160c1f974a5c3"
+                  "lastModified": "2026-12-11T04:00:05.214Z",
+                  "checksum": "e38e1f7310859293b936dabdfb18f6bc1963bc02c7a239b862cb881ebf6c7d47"
                 }
               },
               {
@@ -921,7 +921,7 @@
                   "Name": "list_id",
                   "DisplayName": "List Id",
                   "Description": "Not returned on contact records: a contact can be on many lists (see List). Expect it to be empty here.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": false,
                   "IsPrimaryKey": false,
@@ -941,8 +941,8 @@
                   "ID": "DA8C32C2-3CD9-4F87-9223-4E5E348E6A76"
                 },
                 "sync": {
-                  "lastModified": "2026-12-08T01:17:38.037Z",
-                  "checksum": "3b240710fbe7277e8945a79a88e0e14249922755e8506cf6ae9526ce1147b827"
+                  "lastModified": "2026-12-11T04:00:05.281Z",
+                  "checksum": "5ae85de308bd69790c34555b26c7d792a3d5def6952f76863d39e1c1fca9fc6a"
                 }
               },
               {
@@ -1088,7 +1088,7 @@
                   "Name": "list_id",
                   "DisplayName": "List Id",
                   "Description": "The list these removals belong to (List.id).",
-                  "Type": "string",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -1105,8 +1105,8 @@
                   "ID": "86A8EA35-3DC7-43D9-9523-6486305A50CA"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:10.960Z",
-                  "checksum": "8353c134f0424593fa8f79a03158f68d865ef127081e747732bb4b59cac4be1c"
+                  "lastModified": "2026-12-11T04:00:05.315Z",
+                  "checksum": "897dd57785e8543260fc52afd19cdc40db6b5275dc33dd8667c3e50f9768d508"
                 }
               },
               {
@@ -1302,7 +1302,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "Sequence ID",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -1317,8 +1317,8 @@
                   "ID": "42813DB2-E4AE-4C44-BE85-E79FD79C0EB3"
                 },
                 "sync": {
-                  "lastModified": "2026-08-01T18:59:19.669Z",
-                  "checksum": "1337dbb1417ff6fbd14904c8734e147e179ca25d0e79cad87dc1548e831d91d6"
+                  "lastModified": "2026-12-11T04:00:05.359Z",
+                  "checksum": "c5e8e2f936a5efb7de5ffa745cdca66a2130cb3ffebc2d75120ee5a9e50fb049"
                 }
               },
               {
@@ -1530,7 +1530,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "Sequence ID",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -1550,8 +1550,8 @@
                   "ID": "F83C5D0B-FE56-4244-9A7F-FB3769E29B77"
                 },
                 "sync": {
-                  "lastModified": "2026-08-01T18:59:19.772Z",
-                  "checksum": "0edfc9bc980932bbadc6893f64f367b52fbc2f5b211ddc45794faa5b8eac0f50"
+                  "lastModified": "2026-12-11T04:00:05.431Z",
+                  "checksum": "5ee31f541f5f2dcbdaef34b64263267a3a392379541a4ac1a41c5066aa09e368"
                 }
               },
               {
@@ -1655,7 +1655,7 @@
                   "Name": "order",
                   "DisplayName": "Order",
                   "Description": "The message's position in the blast's sequence.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -1670,8 +1670,8 @@
                   "ID": "8F5D579D-39C9-417C-AF49-6F85CF1CB1FE"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.155Z",
-                  "checksum": "191a619cd62fe03c74abb1d20f7a9031563f50f302cc6d7aeac108f236992abc"
+                  "lastModified": "2026-12-11T04:00:05.496Z",
+                  "checksum": "4cea532cf43c3bfbf9395b47aed9fc07fc122cc171971077d0b13c9e3dc19a88"
                 }
               },
               {
@@ -1751,7 +1751,7 @@
                   "Name": "trigger_time_since",
                   "DisplayName": "Trigger Time Since",
                   "Description": "The trigger's delay, as rasa.io returns it.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -1766,8 +1766,8 @@
                   "ID": "1253B9D5-7DEB-4A03-B92E-A74823CF7A7C"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.260Z",
-                  "checksum": "8d07552bfbecdc3eb25971d7b9c883c377069b5126885360bcccdaab11f1da91"
+                  "lastModified": "2026-12-11T04:00:05.573Z",
+                  "checksum": "3d0014832e6d906fb1d5fc79756b3372998935c2c421fbfcf82e12a963724a72"
                 }
               },
               {
@@ -1991,7 +1991,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "rasa.io message ID.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -2006,8 +2006,8 @@
                   "ID": "18921D3E-821F-4D43-954D-1A5AD58C05E2"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.330Z",
-                  "checksum": "d3bfc9cf69ce6fc32114ad165722abf916bb4210e6a3d0dfbd714522c7139aaf"
+                  "lastModified": "2026-12-11T04:00:05.622Z",
+                  "checksum": "053c5e7e400365ed7647d59c4ec05e6e08749142d9bbb51dc82b8ba453960e7f"
                 }
               },
               {
@@ -2015,7 +2015,7 @@
                   "Name": "order",
                   "DisplayName": "Order",
                   "Description": "The message's position in the sequence.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -2030,8 +2030,8 @@
                   "ID": "0373DADE-4D17-46F2-B529-4A91B4E6B43B"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.347Z",
-                  "checksum": "0a5bad9ee0452b9f26e2355ed2cf9073c2f96754899d87500cd7cbb7a7a14058"
+                  "lastModified": "2026-12-11T04:00:05.673Z",
+                  "checksum": "7adddf257a5f7bc837f9a3852039695e46ee94bb4f40835bc81c5a9615469a57"
                 }
               },
               {
@@ -2207,7 +2207,7 @@
                   "Name": "sequence_id",
                   "DisplayName": "Sequence Id",
                   "Description": "The sequence this row belongs to (Sequence.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -2227,8 +2227,8 @@
                   "ID": "F668C0D9-D007-472B-AF5E-F6EF239B3044"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.518Z",
-                  "checksum": "7bd409999c9a7eab0a96ed5955931da8747aa9b047749542698c6ad6edba597b"
+                  "lastModified": "2026-12-11T04:00:05.722Z",
+                  "checksum": "cbfe274ebc730292e01633a4c4028d45b9712943cf03ca9506011318691d06fb"
                 }
               }
             ]
@@ -2296,7 +2296,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "rasa.io subscription type ID.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -2311,8 +2311,8 @@
                   "ID": "9EA9E425-C135-4DB4-B5A9-D4CBBE2D6FBF"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.533Z",
-                  "checksum": "3bdf470f1c0bc132ff03126f3b60428936f908dd3a0e3125240d253ab8e4d98a"
+                  "lastModified": "2026-12-11T04:00:05.757Z",
+                  "checksum": "d78dcc67e1ce9aff7790e358c4f7483c8978a00919e2ab92cc646156af266bb2"
                 }
               },
               {
@@ -2344,7 +2344,7 @@
                   "Name": "account_id",
                   "DisplayName": "Account Id",
                   "Description": "The rasa.io account the subscription type belongs to.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -2359,8 +2359,8 @@
                   "ID": "F4864C9A-B360-435F-8FAD-8CF358FA053F"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.558Z",
-                  "checksum": "e7014026cd55d05543877fb41f72a49c90ca5fd6a804248d6a8ee44aa24dbfca"
+                  "lastModified": "2026-12-11T04:00:05.787Z",
+                  "checksum": "443f284adb93b86a4f958c66820c673747178ab93502f452c2b2462bbc33dc7b"
                 }
               },
               {
@@ -2482,7 +2482,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "The list's ID (List.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -2502,8 +2502,8 @@
                   "ID": "E282E0CC-AEE1-426E-B96F-64FC5D8EF578"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.606Z",
-                  "checksum": "86a871b6e7e291f2ea42edaff50d172e340df789fa329e88ea66894c980b4fb1"
+                  "lastModified": "2026-12-11T04:00:05.839Z",
+                  "checksum": "39e037ef01bde1b931a0647ddd4d3d88399cc71043f696c9212447fbab939b73"
                 }
               },
               {
@@ -2654,7 +2654,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "The subscription type's ID (Subscription Type.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -2674,8 +2674,8 @@
                   "ID": "55C07AE0-DB48-4110-A306-D4EE8FA6FBE5"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.677Z",
-                  "checksum": "60e34275349507b85470e6ccd78929388571e585c6192fd17e44d893175b8829"
+                  "lastModified": "2026-12-11T04:00:05.874Z",
+                  "checksum": "f761cb7ed84ca8d30141bb1eb34de9e8e46682b864bb4185d7a7d2ce65aa0d3e"
                 }
               },
               {
@@ -2971,7 +2971,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "The list's ID (List.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -2991,8 +2991,8 @@
                   "ID": "36B95937-3CAF-4DDD-9754-4942CCF2698D"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.756Z",
-                  "checksum": "86a871b6e7e291f2ea42edaff50d172e340df789fa329e88ea66894c980b4fb1"
+                  "lastModified": "2026-12-11T04:00:05.939Z",
+                  "checksum": "39e037ef01bde1b931a0647ddd4d3d88399cc71043f696c9212447fbab939b73"
                 }
               },
               {
@@ -3048,7 +3048,7 @@
                   "Name": "sequence_id",
                   "DisplayName": "Sequence Id",
                   "Description": "The sequence this row belongs to (Sequence.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -3068,8 +3068,8 @@
                   "ID": "E3E37520-71D3-40C0-8677-3B1D5DA8DDD6"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.809Z",
-                  "checksum": "5771c03a40c5678ea23a48f32a13c5553eaece5ae7366421944c91b0c038c790"
+                  "lastModified": "2026-12-11T04:00:05.973Z",
+                  "checksum": "74720a6ad86f9d1a0cb3ec3a21b72ef1cae93d5023be3caea9c420b490bdb904"
                 }
               }
             ]
@@ -3143,7 +3143,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "The list's ID (List.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -3163,8 +3163,8 @@
                   "ID": "55214D87-556A-46CF-8EF1-834BEE7C2C7A"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.826Z",
-                  "checksum": "86a871b6e7e291f2ea42edaff50d172e340df789fa329e88ea66894c980b4fb1"
+                  "lastModified": "2026-12-11T04:00:06.004Z",
+                  "checksum": "39e037ef01bde1b931a0647ddd4d3d88399cc71043f696c9212447fbab939b73"
                 }
               },
               {
@@ -3196,7 +3196,7 @@
                   "Name": "sequence_id",
                   "DisplayName": "Sequence Id",
                   "Description": "The sequence this row belongs to (Sequence.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -3216,8 +3216,8 @@
                   "ID": "1230833F-2CBE-40C0-ACBB-1191293CBBCA"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.857Z",
-                  "checksum": "2612c665928f28845041b35c7196234457ec53f2f4f4d175384d387470ff87c2"
+                  "lastModified": "2026-12-11T04:00:06.038Z",
+                  "checksum": "6a5d6fd9267e8ba7d987eb408d4374639782447c59843b75f4ecb7b34bc476e5"
                 }
               }
             ]
@@ -3291,7 +3291,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "The subscription type's ID (Subscription Type.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -3311,8 +3311,8 @@
                   "ID": "5FD2B90B-117D-4556-8940-BFC40EEAA45F"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.886Z",
-                  "checksum": "60e34275349507b85470e6ccd78929388571e585c6192fd17e44d893175b8829"
+                  "lastModified": "2026-12-11T04:00:06.073Z",
+                  "checksum": "f761cb7ed84ca8d30141bb1eb34de9e8e46682b864bb4185d7a7d2ce65aa0d3e"
                 }
               },
               {
@@ -3344,7 +3344,7 @@
                   "Name": "sequence_id",
                   "DisplayName": "Sequence Id",
                   "Description": "The sequence this row belongs to (Sequence.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -3364,8 +3364,8 @@
                   "ID": "153B2B00-1406-4175-918E-511590827741"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.920Z",
-                  "checksum": "2612c665928f28845041b35c7196234457ec53f2f4f4d175384d387470ff87c2"
+                  "lastModified": "2026-12-11T04:00:06.098Z",
+                  "checksum": "6a5d6fd9267e8ba7d987eb408d4374639782447c59843b75f4ecb7b34bc476e5"
                 }
               }
             ]
@@ -3441,7 +3441,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "rasa.io mapping ID.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -3456,8 +3456,8 @@
                   "ID": "51A95C0A-BD05-4993-86F0-67499D55247D"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.950Z",
-                  "checksum": "b4f656b3f3cfac68faec98ecce9f3c6157aa8ba52e6368395b994e04322c6583"
+                  "lastModified": "2026-12-11T04:00:06.147Z",
+                  "checksum": "a34df27c56f17cebd2c76229fc41742b30f2f6c7cabb48457791f59b950e83b6"
                 }
               },
               {
@@ -3465,7 +3465,7 @@
                   "Name": "integration_connection_id",
                   "DisplayName": "Integration Connection Id",
                   "Description": "The rasa.io integration connection the mapping belongs to.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3480,8 +3480,8 @@
                   "ID": "2F7BCAAD-6290-4F16-9BDE-AF41269BAECC"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:11.935Z",
-                  "checksum": "3cbe346d26c06dbf45d90bf2e8293ef2a10a51aee428e88e1022cf046e0c286d"
+                  "lastModified": "2026-12-11T04:00:06.187Z",
+                  "checksum": "15d18be2c04b267656b06ce454650eac60e3b1e4ebd192932685a19017ec3d64"
                 }
               },
               {
@@ -3609,7 +3609,7 @@
                   "Name": "subscription_type_id",
                   "DisplayName": "Subscription Type Id",
                   "Description": "The subscription type this mapping belongs to (Subscription Type.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3629,8 +3629,8 @@
                   "ID": "AEAB26D5-2AD4-4C8D-8182-7DD6DBD4535D"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.049Z",
-                  "checksum": "7b0a24e2b488c7015d6535b24f701a8694ffeb57555b3e9538fb92846f8b946f"
+                  "lastModified": "2026-12-11T04:00:06.263Z",
+                  "checksum": "5c7ea54e01ec236743112576275c301cf91e72fb586ca8bb97465888e4023e78"
                 }
               }
             ]
@@ -3803,7 +3803,7 @@
                   "Name": "timestamp",
                   "DisplayName": "Timestamp",
                   "Description": "When the event happened, as Unix epoch seconds.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3818,8 +3818,8 @@
                   "ID": "94AABC19-3A49-4D02-AF85-DE5FEE36952A"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.126Z",
-                  "checksum": "27a83db43e9f19da953b46b997d7bca473485fc53dd3d6fc0cfbe4eae74c8360"
+                  "lastModified": "2026-12-11T04:00:06.310Z",
+                  "checksum": "0226dd29843083b41948c7d114b335c8826d242c3bc5997f31fb1e047ab93ead"
                 }
               },
               {
@@ -3827,7 +3827,7 @@
                   "Name": "confidence",
                   "DisplayName": "Confidence",
                   "Description": "1 for a normal event; 0 when rasa.io judged a click suspect (for example, a link scanner). rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 0 when counting real clicks.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3842,8 +3842,8 @@
                   "ID": "41967B1A-2B0D-4B06-85D6-B32A96976012"
                 },
                 "sync": {
-                  "lastModified": "2026-12-08T01:17:38.107Z",
-                  "checksum": "d0cb03347a782f534fe8054bb05a366a890a14eea628dfb95eae2bd0d9c7226b"
+                  "lastModified": "2026-12-11T04:00:06.348Z",
+                  "checksum": "e08f35d6a16a4c4f09d848855511e8c96a38b8e7acf609744b54eafc3500f07c"
                 }
               },
               {
@@ -3851,7 +3851,7 @@
                   "Name": "url",
                   "DisplayName": "Url",
                   "Description": "The link that was clicked. Set on clicks only; empty for opens and deliveries.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3866,8 +3866,8 @@
                   "ID": "1ED41221-3154-4879-B66C-969F6BD35A2E"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.141Z",
-                  "checksum": "11353ef3afe144d1f1fb8bdc82f1723db92758a4c643efe3d7b72e52fc4867e6"
+                  "lastModified": "2026-12-11T04:00:06.371Z",
+                  "checksum": "1b5d1e908a3ac7aaf9c86c2485a08d0a6c9b13fb973c8427654b8a2fe4dcbbdc"
                 }
               },
               {
@@ -3899,7 +3899,7 @@
                   "Name": "email_subject",
                   "DisplayName": "Email Subject",
                   "Description": "The email's subject line. Newsletter events only.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3914,8 +3914,8 @@
                   "ID": "4E90EC70-661D-447E-A7D9-9D509391D7E6"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.187Z",
-                  "checksum": "845a1ceb8b3a31dd391a46916411ec0320e682329f11ee4e75dace329bd0e430"
+                  "lastModified": "2026-12-11T04:00:06.391Z",
+                  "checksum": "d5fddb4a62ea673c0495fb8f247be731b75ae2f9a4058a3988064d672982b292"
                 }
               },
               {
@@ -3923,7 +3923,7 @@
                   "Name": "title",
                   "DisplayName": "Title",
                   "Description": "The title rasa.io records with the event. Newsletter events only.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -3938,8 +3938,8 @@
                   "ID": "6ADEE7EE-BF9D-41E7-A21D-E6CF9132907C"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.286Z",
-                  "checksum": "3541e3f8e76d0abf66db9389922f19ae36a6383fddb04aecdd8d05ab50f2a7dd"
+                  "lastModified": "2026-12-11T04:00:06.443Z",
+                  "checksum": "0165c50962a4f4161982f4d798a4524ba5ce138d97b2dc6be449c6f07eb86d8b"
                 }
               },
               {
@@ -4019,7 +4019,7 @@
                   "Name": "sequence",
                   "DisplayName": "Sequence",
                   "Description": "The sequence the event came from. Set when source is sequence.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4034,8 +4034,8 @@
                   "ID": "1F5B8ADA-BAEC-4239-BD56-127F8ADD3D87"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.224Z",
-                  "checksum": "24f8053bb1bd89758eaf0d9e0792e0b1371c0bb0d3f44078036f73b78929c0be"
+                  "lastModified": "2026-12-11T04:00:06.463Z",
+                  "checksum": "c2370d628f4c4a7ee8e0d7428be3fdc3bdaa46f816c75a15dd3b0a48a964eeb6"
                 }
               },
               {
@@ -4043,7 +4043,7 @@
                   "Name": "blast",
                   "DisplayName": "Blast",
                   "Description": "The blast the event came from. Set when source is blast.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4058,8 +4058,8 @@
                   "ID": "8979FC5D-0B2D-4585-836B-DEEF0E390DCC"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.257Z",
-                  "checksum": "3d435978c7b45cbd957e8776d1a81995a7ce11a56b7bf4f0449ef887323ed4b3"
+                  "lastModified": "2026-12-11T04:00:06.478Z",
+                  "checksum": "b7ab775f78385f4877e538c9bcd6e85eb8ac657c4df64040f12082b7ec61b0d9"
                 }
               },
               {
@@ -4757,7 +4757,7 @@
                   "Name": "blast_id",
                   "DisplayName": "Blast Id",
                   "Description": "The blast this row belongs to (Blast.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -4772,8 +4772,8 @@
                   "ID": "DED3DF2D-4CC8-49A5-84F6-4E194BDCE901"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.754Z",
-                  "checksum": "8e8a4e4012ea88ce99e2189bd6d2f7d2baf47415e9de897a63e0df3f384e5c49"
+                  "lastModified": "2026-12-11T04:00:06.557Z",
+                  "checksum": "6690bd9699a9c6dd8edad3bc78386bbeabd0042abc6d2fe4ba20c5af8c75ede8"
                 }
               },
               {
@@ -4853,7 +4853,7 @@
                   "Name": "timestamp",
                   "DisplayName": "Timestamp",
                   "Description": "When the event happened, as Unix epoch seconds.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4868,8 +4868,8 @@
                   "ID": "39F17E14-F48C-4BBF-8420-5EF78FDB9D6A"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.821Z",
-                  "checksum": "27a83db43e9f19da953b46b997d7bca473485fc53dd3d6fc0cfbe4eae74c8360"
+                  "lastModified": "2026-12-11T04:00:06.661Z",
+                  "checksum": "0226dd29843083b41948c7d114b335c8826d242c3bc5997f31fb1e047ab93ead"
                 }
               },
               {
@@ -4877,7 +4877,7 @@
                   "Name": "confidence",
                   "DisplayName": "Confidence",
                   "Description": "1 for a normal event; 0 when rasa.io judged a click suspect (for example, a link scanner). rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 0 when counting real clicks.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4892,8 +4892,8 @@
                   "ID": "37692472-B788-4297-9140-B48F5013354A"
                 },
                 "sync": {
-                  "lastModified": "2026-12-08T01:17:38.164Z",
-                  "checksum": "d0cb03347a782f534fe8054bb05a366a890a14eea628dfb95eae2bd0d9c7226b"
+                  "lastModified": "2026-12-11T04:00:06.700Z",
+                  "checksum": "e08f35d6a16a4c4f09d848855511e8c96a38b8e7acf609744b54eafc3500f07c"
                 }
               },
               {
@@ -4901,7 +4901,7 @@
                   "Name": "url",
                   "DisplayName": "Url",
                   "Description": "The link that was clicked. Set on clicks only; empty for opens and deliveries.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4916,8 +4916,8 @@
                   "ID": "740738E5-FF2A-4EBB-949E-B02DA00DEBB9"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.849Z",
-                  "checksum": "11353ef3afe144d1f1fb8bdc82f1723db92758a4c643efe3d7b72e52fc4867e6"
+                  "lastModified": "2026-12-11T04:00:06.744Z",
+                  "checksum": "1b5d1e908a3ac7aaf9c86c2485a08d0a6c9b13fb973c8427654b8a2fe4dcbbdc"
                 }
               },
               {
@@ -4949,7 +4949,7 @@
                   "Name": "email_subject",
                   "DisplayName": "Email Subject",
                   "Description": "The email's subject line. Newsletter events only.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4964,8 +4964,8 @@
                   "ID": "48CAC266-6069-429A-ADF8-7DBF1DA60E9E"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.864Z",
-                  "checksum": "845a1ceb8b3a31dd391a46916411ec0320e682329f11ee4e75dace329bd0e430"
+                  "lastModified": "2026-12-11T04:00:06.786Z",
+                  "checksum": "d5fddb4a62ea673c0495fb8f247be731b75ae2f9a4058a3988064d672982b292"
                 }
               },
               {
@@ -4973,7 +4973,7 @@
                   "Name": "title",
                   "DisplayName": "Title",
                   "Description": "The title rasa.io records with the event. Newsletter events only.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -4988,8 +4988,8 @@
                   "ID": "6EE7F085-E7EA-434C-AC32-8F859A01BD34"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.899Z",
-                  "checksum": "3541e3f8e76d0abf66db9389922f19ae36a6383fddb04aecdd8d05ab50f2a7dd"
+                  "lastModified": "2026-12-11T04:00:06.836Z",
+                  "checksum": "0165c50962a4f4161982f4d798a4524ba5ce138d97b2dc6be449c6f07eb86d8b"
                 }
               },
               {
@@ -5069,7 +5069,7 @@
                   "Name": "sequence",
                   "DisplayName": "Sequence",
                   "Description": "The sequence the event came from. Set when source is sequence.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -5084,8 +5084,8 @@
                   "ID": "306E15D3-C9B5-40FA-9A32-9873B656780C"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.964Z",
-                  "checksum": "24f8053bb1bd89758eaf0d9e0792e0b1371c0bb0d3f44078036f73b78929c0be"
+                  "lastModified": "2026-12-11T04:00:06.877Z",
+                  "checksum": "c2370d628f4c4a7ee8e0d7428be3fdc3bdaa46f816c75a15dd3b0a48a964eeb6"
                 }
               },
               {
@@ -5093,7 +5093,7 @@
                   "Name": "blast",
                   "DisplayName": "Blast",
                   "Description": "The blast the event came from. Set when source is blast.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -5108,8 +5108,8 @@
                   "ID": "5AD47010-F697-4FB4-95B0-505DA2421246"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.120Z",
-                  "checksum": "3d435978c7b45cbd957e8776d1a81995a7ce11a56b7bf4f0449ef887323ed4b3"
+                  "lastModified": "2026-12-11T04:00:06.902Z",
+                  "checksum": "b7ab775f78385f4877e538c9bcd6e85eb8ac657c4df64040f12082b7ec61b0d9"
                 }
               },
               {
@@ -5232,7 +5232,7 @@
                   "Name": "blast_id",
                   "DisplayName": "Blast Id",
                   "Description": "The blast this row belongs to (Blast.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -5247,8 +5247,8 @@
                   "ID": "E1AB1D74-64E1-4BA2-841B-5A19B210ECE6"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:12.985Z",
-                  "checksum": "8e8a4e4012ea88ce99e2189bd6d2f7d2baf47415e9de897a63e0df3f384e5c49"
+                  "lastModified": "2026-12-11T04:00:06.925Z",
+                  "checksum": "6690bd9699a9c6dd8edad3bc78386bbeabd0042abc6d2fe4ba20c5af8c75ede8"
                 }
               },
               {
@@ -5805,7 +5805,7 @@
                   "Name": "sequence_id",
                   "DisplayName": "Sequence Id",
                   "Description": "The sequence this row belongs to (Sequence.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -5820,8 +5820,8 @@
                   "ID": "D68C9EDF-935D-4773-833F-55E1CEEF53EA"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.396Z",
-                  "checksum": "c6b4789e79740f214ff688a3e4c7f6eb4a49b3b58f1f5ad76e353aade7ba6288"
+                  "lastModified": "2026-12-11T04:00:07.005Z",
+                  "checksum": "e570881f40184cbbe3d70ee2a2d8855631ccd3c4e3e09dbc5bdeef6eb38d3e70"
                 }
               },
               {
@@ -5901,7 +5901,7 @@
                   "Name": "timestamp",
                   "DisplayName": "Timestamp",
                   "Description": "When the event happened, as Unix epoch seconds.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -5916,8 +5916,8 @@
                   "ID": "EBB4BFD8-3150-433B-81A9-26666CF6D224"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.410Z",
-                  "checksum": "27a83db43e9f19da953b46b997d7bca473485fc53dd3d6fc0cfbe4eae74c8360"
+                  "lastModified": "2026-12-11T04:00:07.045Z",
+                  "checksum": "0226dd29843083b41948c7d114b335c8826d242c3bc5997f31fb1e047ab93ead"
                 }
               },
               {
@@ -5925,7 +5925,7 @@
                   "Name": "confidence",
                   "DisplayName": "Confidence",
                   "Description": "1 for a normal event; 0 when rasa.io judged a click suspect (for example, a link scanner). rasa.io checks a click when it arrives and again overnight, about 24 hours later; the overnight pass only ever adds suspect flags. Leave out confidence 0 when counting real clicks.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -5940,8 +5940,8 @@
                   "ID": "BE40284E-6E7B-4A36-9F7D-E801AAC7F249"
                 },
                 "sync": {
-                  "lastModified": "2026-12-08T01:17:38.216Z",
-                  "checksum": "d0cb03347a782f534fe8054bb05a366a890a14eea628dfb95eae2bd0d9c7226b"
+                  "lastModified": "2026-12-11T04:00:07.097Z",
+                  "checksum": "e08f35d6a16a4c4f09d848855511e8c96a38b8e7acf609744b54eafc3500f07c"
                 }
               },
               {
@@ -5949,7 +5949,7 @@
                   "Name": "url",
                   "DisplayName": "Url",
                   "Description": "The link that was clicked. Set on clicks only; empty for opens and deliveries.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -5964,8 +5964,8 @@
                   "ID": "3DF03F08-04E1-4EBC-BA18-41592BAE35DF"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.439Z",
-                  "checksum": "11353ef3afe144d1f1fb8bdc82f1723db92758a4c643efe3d7b72e52fc4867e6"
+                  "lastModified": "2026-12-11T04:00:07.138Z",
+                  "checksum": "1b5d1e908a3ac7aaf9c86c2485a08d0a6c9b13fb973c8427654b8a2fe4dcbbdc"
                 }
               },
               {
@@ -5997,7 +5997,7 @@
                   "Name": "email_subject",
                   "DisplayName": "Email Subject",
                   "Description": "The email's subject line. Newsletter events only.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -6012,8 +6012,8 @@
                   "ID": "CD361A37-158E-476A-B043-9287A2846F53"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.475Z",
-                  "checksum": "845a1ceb8b3a31dd391a46916411ec0320e682329f11ee4e75dace329bd0e430"
+                  "lastModified": "2026-12-11T04:00:07.217Z",
+                  "checksum": "d5fddb4a62ea673c0495fb8f247be731b75ae2f9a4058a3988064d672982b292"
                 }
               },
               {
@@ -6021,7 +6021,7 @@
                   "Name": "title",
                   "DisplayName": "Title",
                   "Description": "The title rasa.io records with the event. Newsletter events only.",
-                  "Type": "string",
+                  "Type": "text",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -6036,8 +6036,8 @@
                   "ID": "C8D17466-1C63-4C8B-8B9E-D570FF4B298E"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.489Z",
-                  "checksum": "3541e3f8e76d0abf66db9389922f19ae36a6383fddb04aecdd8d05ab50f2a7dd"
+                  "lastModified": "2026-12-11T04:00:07.231Z",
+                  "checksum": "0165c50962a4f4161982f4d798a4524ba5ce138d97b2dc6be449c6f07eb86d8b"
                 }
               },
               {
@@ -6117,7 +6117,7 @@
                   "Name": "sequence",
                   "DisplayName": "Sequence",
                   "Description": "The sequence the event came from. Set when source is sequence.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -6132,8 +6132,8 @@
                   "ID": "16B417CD-A9E9-41C8-BBEE-E843A742D540"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.643Z",
-                  "checksum": "24f8053bb1bd89758eaf0d9e0792e0b1371c0bb0d3f44078036f73b78929c0be"
+                  "lastModified": "2026-12-11T04:00:07.292Z",
+                  "checksum": "c2370d628f4c4a7ee8e0d7428be3fdc3bdaa46f816c75a15dd3b0a48a964eeb6"
                 }
               },
               {
@@ -6141,7 +6141,7 @@
                   "Name": "blast",
                   "DisplayName": "Blast",
                   "Description": "The blast the event came from. Set when source is blast.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -6156,8 +6156,8 @@
                   "ID": "C503E60C-404E-4483-BB00-5AA961B43FC9"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.658Z",
-                  "checksum": "3d435978c7b45cbd957e8776d1a81995a7ce11a56b7bf4f0449ef887323ed4b3"
+                  "lastModified": "2026-12-11T04:00:07.311Z",
+                  "checksum": "b7ab775f78385f4877e538c9bcd6e85eb8ac657c4df64040f12082b7ec61b0d9"
                 }
               },
               {
@@ -6280,7 +6280,7 @@
                   "Name": "sequence_id",
                   "DisplayName": "Sequence Id",
                   "Description": "The sequence this row belongs to (Sequence.id).",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -6295,8 +6295,8 @@
                   "ID": "ECB27D98-1C8F-4970-9407-A7CC9507421C"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:13.766Z",
-                  "checksum": "c6b4789e79740f214ff688a3e4c7f6eb4a49b3b58f1f5ad76e353aade7ba6288"
+                  "lastModified": "2026-12-11T04:00:07.327Z",
+                  "checksum": "e570881f40184cbbe3d70ee2a2d8855631ccd3c4e3e09dbc5bdeef6eb38d3e70"
                 }
               },
               {
@@ -7018,7 +7018,7 @@
                   "Name": "id",
                   "DisplayName": "Id",
                   "Description": "rasa.io segment ID.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": true,
                   "IsReadOnly": true,
                   "IsPrimaryKey": true,
@@ -7033,8 +7033,8 @@
                   "ID": "89E1FDFD-AE49-4131-88BF-715B3C813A86"
                 },
                 "sync": {
-                  "lastModified": "2026-11-04T19:22:14.110Z",
-                  "checksum": "9576ed3e83184ae39dfa6c29c7736db0c20daa1b99e156afbe1c93fb4721b115"
+                  "lastModified": "2026-12-11T04:00:07.366Z",
+                  "checksum": "60c4800e1bf1a0d721712a35c2ce0d3253d900d448bd44ea2e21fd46ce165aaf"
                 }
               },
               {
@@ -7317,7 +7317,7 @@
                   "Name": "num_clicks",
                   "DisplayName": "Num Clicks",
                   "Description": "How many clicks the contact made on articles with this topic, in this newsletter.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -7332,8 +7332,8 @@
                   "ID": "F199E651-5252-46A4-9599-03D45DBF6DB5"
                 },
                 "sync": {
-                  "lastModified": "2026-11-23T17:14:50.563Z",
-                  "checksum": "04d0846cdb677ca2adfd8520dd7f00cae374c1d185cdb44cbbeb50d4d166b21e"
+                  "lastModified": "2026-12-11T04:00:07.382Z",
+                  "checksum": "de687d546ca897500705e788d536ac8b24c774ad742a3e21f2f406accf9f6a47"
                 }
               },
               {
@@ -7347,6 +7347,8 @@
                   "IsPrimaryKey": false,
                   "IsUniqueKey": false,
                   "Length": null,
+                  "Precision": 28,
+                  "Scale": 6,
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
@@ -7356,8 +7358,8 @@
                   "ID": "C1CA6D9C-2472-4255-95A2-020C6BCEB845"
                 },
                 "sync": {
-                  "lastModified": "2026-11-23T17:14:50.600Z",
-                  "checksum": "b1ff2652d2b2ef685e4c543879be4f602ea5f123c558361815a91bf0f9e86b78"
+                  "lastModified": "2026-12-11T04:00:07.410Z",
+                  "checksum": "4233c16ef1e9f3a30c42c9d3dd77059d563f5dc53a0ae4dbf081fb2193f3db83"
                 }
               },
               {
@@ -7592,7 +7594,7 @@
                   "Name": "num_clicks",
                   "DisplayName": "Num Clicks",
                   "Description": "How many clicks the contact made on articles with this category, in this newsletter.",
-                  "Type": "int",
+                  "Type": "integer",
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -7607,8 +7609,8 @@
                   "ID": "BABDB26C-F163-4A06-95F8-1C8CEA1F541E"
                 },
                 "sync": {
-                  "lastModified": "2026-11-23T17:14:50.697Z",
-                  "checksum": "c8c453f72e0f525f907e69f7b1bb95658d9f67df9e9fb1d1fd5fbb55baaaec51"
+                  "lastModified": "2026-12-11T04:00:07.467Z",
+                  "checksum": "fd1111404d943dcea56c322e02a6d860bac399a0aacaa8fc019852c89d4a7173"
                 }
               },
               {
@@ -7622,6 +7624,8 @@
                   "IsPrimaryKey": false,
                   "IsUniqueKey": false,
                   "Length": null,
+                  "Precision": 28,
+                  "Scale": 6,
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
@@ -7631,8 +7635,8 @@
                   "ID": "E0AD6F57-A5E2-4BED-93E4-ECD3167309FA"
                 },
                 "sync": {
-                  "lastModified": "2026-11-23T17:14:50.711Z",
-                  "checksum": "ebe5f56f88cf0e1328633b2283003f2e2947cb352b11933b895ce18c6e074b98"
+                  "lastModified": "2026-12-11T04:00:07.492Z",
+                  "checksum": "71d0cf32f4c0eb3a0f7a9b09ad85778dd4c3f842fa53c11f921f1ba7d70ac7c4"
                 }
               },
               {

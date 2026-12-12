@@ -2,7 +2,7 @@
   "name": "@memberjunction/connector-rasa-io",
   "version": "3.1.0",
   "private": false,
-  "description": "MemberJunction rasa.io connector — 34 objects across subscribers, newsletter content and the v2 messaging surface.",
+  "description": "MemberJunction rasa.io connector (v2 API) — 25 objects: contacts, lists, newsletters, blasts, sequences, segments and subscription types, plus engagement events and per-contact topics.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
