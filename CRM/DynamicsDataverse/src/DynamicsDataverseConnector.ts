@@ -215,6 +215,8 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
      * {@link RepairEntitySetURL} for why a discovered table needs it.
      */
     private readonly entitySetCache = new Map<string, Map<string, string>>();
+    /** Environment root URL -> (lower-cased logical name -> PrimaryIdAttribute). */
+    private readonly primaryIdCache = new Map<string, Map<string, string>>();
     /** Environment root URLs whose full EntityDefinitions sweep has run, so a miss is not re-swept. */
     private readonly sweptEntitySets = new Set<string>();
     /** Re-entry guard: the EntityDefinitions sweep issues its own requests through MakeHTTPRequest. */
@@ -373,6 +375,38 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         return attributes
             .filter(a => typeof a.LogicalName === 'string' && a.LogicalName.length > 0)
             .map(a => this.AttributeMetadataToFieldSchema(a, primaryId));
+    }
+
+    /**
+     * Samples fields through the read path and stamps Dataverse's authoritative `PrimaryIdAttribute`
+     * as the sole primary key when present among the sampled columns.
+     */
+    public override async DiscoverFieldsViaFetch(
+        companyIntegration: MJCompanyIntegrationEntity,
+        objectName: string,
+        contextUser: UserInfo,
+        opts?: { TimeBudgetMs?: number; BatchSize?: number; MaxRecords?: number; OnFallback?: (err: unknown) => void }
+    ): Promise<ExternalFieldSchema[]> {
+        const fields = await super.DiscoverFieldsViaFetch(companyIntegration, objectName, contextUser, opts);
+        if (fields.length === 0) return fields;
+        try {
+            const auth = await this.Authenticate(companyIntegration, contextUser);
+            const logicalName = this.ResolveLogicalName(companyIntegration, objectName);
+            const primaryId = await this.ResolvePrimaryIdAttribute(auth, logicalName);
+            if (!primaryId) return fields;
+            const target = primaryId.toLowerCase();
+            if (!fields.some(f => f.Name.toLowerCase() === target)) return fields;
+            return fields.map(f => {
+                const isPk = f.Name.toLowerCase() === target;
+                return {
+                    ...f,
+                    IsPrimaryKey: isPk,
+                    IsUniqueKey: isPk ? true : f.IsUniqueKey,
+                };
+            });
+        } catch {
+            return fields;
+        }
     }
 
     // ── FetchChanges (change-tracking delta override) ────────────────
@@ -829,7 +863,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         const found: DataverseEntityMetadata[] = [];
         this.resolvingEntitySets = true;
         try {
-            let url: string | undefined = `${auth.ApiBaseUrl}/EntityDefinitions?$select=LogicalName,EntitySetName`;
+            let url: string | undefined = `${auth.ApiBaseUrl}/EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute`;
             while (url) {
                 const response = await this.MakeHTTPRequest(auth, url, 'GET', this.BuildHeaders(auth));
                 if (response.Status < 200 || response.Status >= 300) {
@@ -861,11 +895,30 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         map.set(set.toLowerCase(), set);
     }
 
-    /** Folds describe results already in hand into the cache, so a repair after discovery is free. */
+    /** Resolves one table's authoritative Dataverse PrimaryIdAttribute from cache or one sweep. */
+    private async ResolvePrimaryIdAttribute(auth: DynamicsAuthContext, name: string): Promise<string | undefined> {
+        const key = name.toLowerCase();
+        const cached = this.primaryIdCache.get(auth.BaseUrl)?.get(key);
+        if (cached) return cached;
+        if (this.sweptEntitySets.has(auth.BaseUrl)) return undefined;
+        await this.ResolveEntitySet(auth, name);
+        return this.primaryIdCache.get(auth.BaseUrl)?.get(key);
+    }
+
+    /** Folds describe results already in hand into the entity-set and primary-id caches. */
     private CacheEntitySets(auth: DynamicsAuthContext, entities: DataverseEntityMetadata[]): void {
-        const map = this.entitySetCache.get(auth.BaseUrl) ?? new Map<string, string>();
-        for (const e of entities) this.RememberEntitySet(map, e);
-        this.entitySetCache.set(auth.BaseUrl, map);
+        const setMap = this.entitySetCache.get(auth.BaseUrl) ?? new Map<string, string>();
+        const pkMap = this.primaryIdCache.get(auth.BaseUrl) ?? new Map<string, string>();
+        for (const e of entities) {
+            this.RememberEntitySet(setMap, e);
+            const pk = e.PrimaryIdAttribute;
+            if (typeof pk === 'string' && pk.length > 0) {
+                if (typeof e.LogicalName === 'string' && e.LogicalName.length > 0) pkMap.set(e.LogicalName.toLowerCase(), pk);
+                if (typeof e.EntitySetName === 'string' && e.EntitySetName.length > 0) pkMap.set(e.EntitySetName.toLowerCase(), pk);
+            }
+        }
+        this.entitySetCache.set(auth.BaseUrl, setMap);
+        this.primaryIdCache.set(auth.BaseUrl, pkMap);
     }
 
     // ─── EntityDefinitions describe helpers ──────────────────────────
