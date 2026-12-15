@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RegisterClass } from '@memberjunction/global';
 import { Metadata, type IMetadataProvider, type UserInfo } from '@memberjunction/core';
 import type {
@@ -65,7 +66,7 @@ export interface DynamicsConnectionConfig {
     RequestTimeoutMs?: number;
     /** Minimum milliseconds between API requests. Default: 0 (governed by the engine's adaptive bucket). */
     MinRequestIntervalMs?: number;
-    /** Requested OData max page size (capped at 5000 by the service). Default: 5000. */
+    /** Requested OData max page size (capped at 5000 by the service). Default: 500. */
     MaxPageSize?: number;
 }
 
@@ -139,6 +140,9 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
 /** Default retry count for retryable (429 / 503 / 504) responses. */
 const DEFAULT_MAX_RETRIES = 5;
+
+/** Default OData page size requested via `Prefer: odata.maxpagesize`. */
+const DEFAULT_ODATA_PAGE_SIZE = 500;
 
 /** OData service hard cap on page size; the service silently ignores requests above this. */
 const MAX_ODATA_PAGE_SIZE = 5_000;
@@ -219,8 +223,10 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     private readonly primaryIdCache = new Map<string, Map<string, string>>();
     /** Environment root URLs whose full EntityDefinitions sweep has run, so a miss is not re-swept. */
     private readonly sweptEntitySets = new Set<string>();
-    /** Re-entry guard: the EntityDefinitions sweep issues its own requests through MakeHTTPRequest. */
-    private resolvingEntitySets = false;
+    /** In-flight EntityDefinitions sweep per environment so concurrent callers await one sweep. */
+    private readonly entitySetSweepInFlight = new Map<string, Promise<void>>();
+    /** Active FetchChanges page-size scope carried across async calls into BuildHeaders. */
+    private readonly requestedPageSize = new AsyncLocalStorage<number | null | undefined>();
 
     // ── Identity + capabilities ──────────────────────────────────────
 
@@ -420,10 +426,15 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     public override async FetchChanges(ctx: FetchContext): Promise<FetchBatchResult> {
         this.lastIntegrationID = ctx.CompanyIntegration.IntegrationID;
         const obj = this.GetCachedObject(ctx.CompanyIntegration.IntegrationID, ctx.ObjectName);
-        if (obj.SupportsIncrementalSync && this.ObjectUsesChangeTracking(obj) && ctx.WatermarkValue) {
-            return this.FetchChangesViaDelta(ctx, obj);
-        }
-        return super.FetchChanges(ctx);
+        const requestedBatch = typeof ctx.BatchSize === 'number' && Number.isFinite(ctx.BatchSize) && ctx.BatchSize > 0
+            ? Math.floor(ctx.BatchSize)
+            : null;
+        return this.requestedPageSize.run(requestedBatch, () => {
+            if (obj.SupportsIncrementalSync && this.ObjectUsesChangeTracking(obj) && ctx.WatermarkValue) {
+                return this.FetchChangesViaDelta(ctx, obj);
+            }
+            return super.FetchChanges(ctx);
+        });
     }
 
     // ── TransformRecord — strip OData annotations (auditable removal) ──
@@ -536,17 +547,27 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         return token.AccessToken;
     }
 
-    /** Standard OData/Dataverse headers — bearer token + JSON + OData version + return-representation. */
+    /** Standard OData/Dataverse headers — bearer token, JSON, OData version, page size, and return-representation. */
     protected BuildHeaders(auth: RESTAuthContext): Record<string, string> {
         const token = auth.Token ?? '';
+        const requested = this.requestedPageSize.getStore();
+        const preferParts: string[] = [];
+        if (requested !== undefined) {
+            const configMax = (auth as DynamicsAuthContext).Config?.MaxPageSize ?? DEFAULT_ODATA_PAGE_SIZE;
+            const effectiveMax = Math.max(1, Math.min(configMax, MAX_ODATA_PAGE_SIZE));
+            const pageSize = requested === null
+                ? effectiveMax
+                : Math.max(1, Math.min(requested, effectiveMax));
+            preferParts.push(`odata.maxpagesize=${pageSize}`);
+        }
+        preferParts.push('return=representation');
         return {
             'Authorization': `Bearer ${token}`,
             'Accept': 'application/json',
             'Content-Type': 'application/json; charset=utf-8',
             'OData-MaxVersion': '4.0',
             'OData-Version': '4.0',
-            // Ask Dataverse to return the created/updated record so create can read OData-EntityId / body.
-            'Prefer': 'return=representation',
+            'Prefer': preferParts.join(','),
         };
     }
 
@@ -639,9 +660,9 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Honors the OData `@odata.nextLink` cursor (used verbatim) and otherwise injects the page-size
-     * request as a `$top`-free first page — Dataverse caps page size via the `Prefer: odata.maxpagesize`
-     * header (added in {@link MakeFirstPageHeaders}), NOT a query param, and does NOT support `$skip`.
+     * Honors the OData `@odata.nextLink` cursor (used verbatim) and otherwise issues a `$top`-free
+     * first page — Dataverse caps page size via the `Prefer: odata.maxpagesize` header added in
+     * {@link BuildHeaders}, not a query param, and does not support `$skip`.
      */
     protected override BuildPaginatedURL(
         basePath: string,
@@ -760,7 +781,8 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             ? ctx.WatermarkValue
             : this.buildDataverseURL(auth.BaseUrl, obj.APIPath);
 
-        const headers = { ...this.BuildHeaders(auth), Prefer: 'odata.track-changes,return=representation' };
+        const baseHeaders = this.BuildHeaders(auth);
+        const headers = { ...baseHeaders, Prefer: `odata.track-changes,${baseHeaders.Prefer}` };
         const response = await this.MakeHTTPRequest(auth, deltaUrl, 'GET', headers);
         if (response.Status < 200 || response.Status >= 300) {
             throw new Error(`Dataverse delta fetch failed for "${obj.Name}": HTTP ${response.Status} — ${this.previewBody(response.Body)}`);
@@ -826,10 +848,10 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
      * absolute and already versioned, and the connector's own describes are built from `ApiBaseUrl`.
      */
     private async RepairEntitySetURL(auth: DynamicsAuthContext, url: string): Promise<string> {
-        if (this.resolvingEntitySets) return url;              // the sweep's own requests
-        if (!url.startsWith(auth.BaseUrl)) return url;         // foreign absolute URL — never rewritten
+        if (!url.startsWith(auth.BaseUrl)) return url;
+        if (url.startsWith(`${auth.ApiBaseUrl}/`)) return url;
         const rest = url.slice(auth.BaseUrl.length);
-        if (rest.length <= 1 || rest.startsWith('/api/data/')) return url;   // already a Web API path
+        if (rest.length <= 1 || rest.startsWith('/api/data/')) return url;
         const parts = /^\/([^/()?#]+)(.*)$/.exec(rest);
         if (!parts) return url;
         const [, head, tail] = parts;
@@ -847,11 +869,8 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Resolves one name to its `EntitySetName`. Answers from cache when it can — entries seeded by an
-     * earlier describe are a hit, not a reason to skip the sweep — and otherwise sweeps
-     * EntityDefinitions ONCE per environment, merging into whatever was already cached. A name still
-     * missing after the sweep is a genuine miss and is not retried, so a bad path costs one sweep, not
-     * one per request. A frozen-catalog tenant never reaches this at all.
+     * Resolves one name to its `EntitySetName`, coalescing concurrent cold-start calls onto a
+     * single `EntityDefinitions` sweep per environment.
      */
     private async ResolveEntitySet(auth: DynamicsAuthContext, name: string): Promise<string | undefined> {
         const key = name.toLowerCase();
@@ -860,9 +879,21 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         if (hit) return hit;
         if (this.sweptEntitySets.has(auth.BaseUrl)) return undefined;
 
+        let inflight = this.entitySetSweepInFlight.get(auth.BaseUrl);
+        if (!inflight) {
+            inflight = this.SweepEntitySets(auth).finally(() => {
+                this.entitySetSweepInFlight.delete(auth.BaseUrl);
+            });
+            this.entitySetSweepInFlight.set(auth.BaseUrl, inflight);
+        }
+        await inflight;
+        return this.entitySetCache.get(auth.BaseUrl)?.get(key);
+    }
+
+    /** Sweeps all EntityDefinitions once for an environment and caches entity sets and primary IDs. */
+    private async SweepEntitySets(auth: DynamicsAuthContext): Promise<void> {
         const found: DataverseEntityMetadata[] = [];
-        this.resolvingEntitySets = true;
-        try {
+        await this.requestedPageSize.run(undefined, async () => {
             let url: string | undefined = `${auth.ApiBaseUrl}/EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute`;
             while (url) {
                 const response = await this.MakeHTTPRequest(auth, url, 'GET', this.BuildHeaders(auth));
@@ -876,12 +907,9 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
                 for (const e of body.value ?? []) found.push(e);
                 url = typeof body['@odata.nextLink'] === 'string' ? body['@odata.nextLink'] : undefined;
             }
-        } finally {
-            this.resolvingEntitySets = false;
-        }
+        });
         this.CacheEntitySets(auth, found);
         this.sweptEntitySets.add(auth.BaseUrl);
-        return this.entitySetCache.get(auth.BaseUrl)?.get(key);
     }
 
     /**
@@ -1099,7 +1127,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             MaxRetries: getNum('maxretries') ?? DEFAULT_MAX_RETRIES,
             RequestTimeoutMs: getNum('requesttimeoutms') ?? DEFAULT_REQUEST_TIMEOUT_MS,
             MinRequestIntervalMs: getNum('minrequestintervalms') ?? 0,
-            MaxPageSize: Math.min(getNum('maxpagesize') ?? MAX_ODATA_PAGE_SIZE, MAX_ODATA_PAGE_SIZE),
+            MaxPageSize: Math.min(Math.max(1, getNum('maxpagesize') ?? DEFAULT_ODATA_PAGE_SIZE), MAX_ODATA_PAGE_SIZE),
         };
     }
 

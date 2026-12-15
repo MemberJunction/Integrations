@@ -149,4 +149,162 @@ describe('DynamicsDataverseConnector — entity-set path repair', () => {
         }).MakeHTTPRequest(authFor(), `${ENV}/pa_late`, 'GET', {});
         expect(dataCalls(calls)).toEqual([`${ENV}/api/data/v9.2/pa_lates`]);
     });
+
+    it('coalesces concurrent cold-start requests so none bypass entity-set repair while EntityDefinitions is in flight', async () => {
+        const connector = new DynamicsDataverseConnector();
+        const calls: Call[] = [];
+        let releaseSweep!: () => void;
+        const sweepGate = new Promise<void>(resolve => { releaseSweep = resolve; });
+
+        (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (url: string, method: string) => {
+            calls.push({ url, method });
+            if (url.includes('/EntityDefinitions')) {
+                await sweepGate;
+                return { Status: 200, Headers: {}, Body: { value: DEFS } };
+            }
+            return { Status: 200, Headers: {}, Body: { value: [] } };
+        };
+
+        const req = (url: string) =>
+            (connector as unknown as {
+                MakeHTTPRequest(a: unknown, u: string, m: string, h: Record<string, string>): Promise<unknown>;
+            }).MakeHTTPRequest(authFor(), url, 'GET', {});
+
+        const p1 = req(`${ENV}/account`);
+        const p2 = req(`${ENV}/pa_batchlog`);
+        const p3 = req(`${ENV}/pa_country`);
+
+        // Let all three callers reach RepairEntitySetURL before the sweep completes
+        await Promise.resolve();
+        await Promise.resolve();
+        releaseSweep();
+
+        await Promise.all([p1, p2, p3]);
+
+        expect(sweeps(calls)).toBe(1);
+        expect([...dataCalls(calls)].sort()).toEqual([
+            `${ENV}/api/data/v9.2/accounts`,
+            `${ENV}/api/data/v9.2/pa_batchlogs`,
+            `${ENV}/api/data/v9.2/pa_countries`,
+        ]);
+    });
+});
+
+type HeaderCall = { url: string; method: string; headers: Record<string, string> };
+
+function fetchHarness(options: {
+    apiPath?: string;
+    changeTracking?: boolean;
+    maxPageSize?: number;
+} = {}) {
+    const connector = new DynamicsDataverseConnector();
+    const calls: HeaderCall[] = [];
+    const obj = {
+        ID: 'obj-1',
+        Name: 'account',
+        APIPath: options.apiPath ?? '/account',
+        ResponseDataKey: 'value',
+        PaginationType: 'Cursor',
+        DefaultPageSize: null,
+        SupportsIncrementalSync: true,
+        Configuration: options.changeTracking
+            ? JSON.stringify({ changeTrackingHeader: 'Prefer: odata.track-changes' })
+            : null,
+    };
+
+    (connector as unknown as Record<string, unknown>).GetCachedObject = () => obj;
+    (connector as unknown as Record<string, unknown>).GetCachedFields = () => [
+        { Name: 'accountid', IsPrimaryKey: true },
+    ];
+    (connector as unknown as Record<string, unknown>).Authenticate = async () => ({
+        Token: 'token',
+        Config: {
+            EnvironmentUrl: ENV,
+            MaxRetries: 0,
+            ...(options.maxPageSize !== undefined ? { MaxPageSize: options.maxPageSize } : {}),
+        },
+        BaseUrl: ENV,
+        ApiBaseUrl: `${ENV}/api/data/v9.2`,
+    });
+    (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (
+        url: string,
+        method: string,
+        headers: Record<string, string>
+    ) => {
+        calls.push({ url, method, headers });
+        if (url.includes('/EntityDefinitions')) {
+            return { Status: 200, Headers: {}, Body: { value: DEFS } };
+        }
+        return { Status: 200, Headers: {}, Body: { value: [] } };
+    };
+
+    return { connector, calls };
+}
+
+describe('DynamicsDataverseConnector — Prefer odata.maxpagesize header', () => {
+    it('sends odata.maxpagesize matching ctx.BatchSize on FetchChanges and omits it on the EntityDefinitions sweep', async () => {
+        const { connector, calls } = fetchHarness();
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 200,
+            ContextUser: {} as never,
+        });
+
+        const sweepCall = calls.find(c => c.url.includes('/EntityDefinitions'));
+        const dataCall = calls.find(c => c.url.includes('/api/data/v9.2/accounts'));
+        expect(sweepCall).toBeDefined();
+        expect(sweepCall?.headers.Prefer ?? '').not.toContain('odata.maxpagesize');
+        expect(dataCall).toBeDefined();
+        expect(dataCall?.headers.Prefer).toContain('odata.maxpagesize=200');
+        expect(dataCall?.headers.Prefer).toContain('return=representation');
+    });
+
+    it('defaults to odata.maxpagesize=500 when BatchSize is omitted and caps larger BatchSize to Config.MaxPageSize', async () => {
+        const { connector, calls } = fetchHarness({ apiPath: '/api/data/v9.2/accounts' });
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            ContextUser: {} as never,
+        });
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 9000,
+            ContextUser: {} as never,
+        });
+
+        expect(calls[0]?.headers.Prefer).toContain('odata.maxpagesize=500');
+        expect(calls[1]?.headers.Prefer).toContain('odata.maxpagesize=500');
+    });
+
+    it('honors an explicit Config.MaxPageSize up to 5000 when BatchSize requests it', async () => {
+        const { connector, calls } = fetchHarness({ apiPath: '/api/data/v9.2/accounts', maxPageSize: 1500 });
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 1500,
+            ContextUser: {} as never,
+        });
+
+        expect(calls[0]?.headers.Prefer).toContain('odata.maxpagesize=1500');
+    });
+
+    it('preserves odata.maxpagesize alongside odata.track-changes on delta fetches', async () => {
+        const { connector, calls } = fetchHarness({
+            apiPath: '/api/data/v9.2/accounts',
+            changeTracking: true,
+        });
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 200,
+            WatermarkValue: `${ENV}/api/data/v9.2/accounts?$deltatoken=tok1`,
+            ContextUser: {} as never,
+        });
+
+        expect(calls[0]?.headers.Prefer).toContain('odata.track-changes');
+        expect(calls[0]?.headers.Prefer).toContain('odata.maxpagesize=200');
+        expect(calls[0]?.headers.Prefer).toContain('return=representation');
+    });
 });
