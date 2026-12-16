@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-BUSL--1.1-blue?style=flat-square" alt="License: BUSL 1.1"></a>
-  <a href="#-full-integration-directory"><img src="https://img.shields.io/badge/Connectors-55_Published-blue?style=flat-square" alt="Published Connectors"></a>
+  <a href="#-full-integration-directory"><img src="https://img.shields.io/badge/Connectors-56_Published-blue?style=flat-square" alt="Published Connectors"></a>
   <a href="https://github.com/MemberJunction/MJ"><img src="https://img.shields.io/badge/MemberJunction-%3E%3D5.43.0%20%3C7.0.0-2d6a9f?style=flat-square" alt="MemberJunction Compatibility"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript"></a>
   <a href="https://docs.memberjunction.org"><img src="https://img.shields.io/badge/docs-memberjunction.org-blue?style=flat-square" alt="Documentation"></a>
@@ -270,9 +270,9 @@ Every pull request to `next` or `main` is verified against **16 automated qualit
 <!-- BEGIN GENERATED CONNECTOR DIRECTORY -->
 
 > **Auto-maintained by CI** (`scripts/build-readme-directory.mjs`) from [`connectors-catalog.json`](./connectors-catalog.json), [`scripts/connector-publish-scope.json`](./scripts/connector-publish-scope.json), and per-connector metadata.
-> **55 published Open App connectors** across **8 categories** (5,626+ declared integration objects, plus live-introspected database/CRM schemas), **4 shared/base packages**, and **7 held connectors**.
+> **56 published Open App connectors** across **8 categories** (5,648+ declared integration objects, plus live-introspected database/CRM schemas), **4 shared/base packages**, and **7 held connectors**.
 
-[**AMS** (11)](#ams--association-management-systems) · [**CRM** (5)](#crm--customer-relationship-management--fundraising) · [**Events** (6)](#events--conferences-registration-abstracts--awards) · [**Finance** (5)](#finance--accounting-erp-billing--payments) · [**LMS** (3)](#lms--learning-management--credentialing) · [**Marketing** (9)](#marketing--email-automation-engagement--analytics) · [**PM** (2)](#pm--project--time-management) · [**Platform** (14)](#platform--community-content-support-databases--data-warehouses) · [**Shared & Primitives** (4)](#shared-libraries--platform-primitives) · [**Held / In Development** (7)](#held--in-development-connectors)
+[**AMS** (11)](#ams--association-management-systems) · [**CRM** (5)](#crm--customer-relationship-management--fundraising) · [**Events** (6)](#events--conferences-registration-abstracts--awards) · [**Finance** (6)](#finance--accounting-erp-billing--payments) · [**LMS** (3)](#lms--learning-management--credentialing) · [**Marketing** (9)](#marketing--email-automation-engagement--analytics) · [**PM** (2)](#pm--project--time-management) · [**Platform** (14)](#platform--community-content-support-databases--data-warehouses) · [**Shared & Primitives** (4)](#shared-libraries--platform-primitives) · [**Held / In Development** (7)](#held--in-development-connectors)
 
 ### AMS — Association Management Systems
 
@@ -319,10 +319,11 @@ Events, attendees, sessions, speakers, exhibitors, submissions, judging, and bad
 
 ### Finance — Accounting, ERP, Billing & Payments
 
-General ledger, invoices, bills, payments, subscriptions, customers, vendors, and ERP records. (5 connectors)
+General ledger, invoices, bills, payments, subscriptions, customers, vendors, and ERP records. (6 connectors)
 
 | Connector | npm Package | Version | Objects | Docs & Evidence | Description |
 |-----------|-------------|---------|--------:|-----------------|-------------|
+| [**Adaptive**](./Finance/Adaptive) | `@memberjunction/connector-adaptive` | `0.1.0` | 22 | [🟢 Live-vendor](./Finance/Adaptive/docs/SUPPORT.md) · [Setup](./Finance/Adaptive/docs/credential-setup.html) | Workday Adaptive Planning FP&A connector (XML Web Services API v40). |
 | [**Bill.com**](./Finance/BillCom) | `@memberjunction/connector-bill-com` | `0.3.4` | 3 | [🟢 Live-vendor](./Finance/BillCom/docs/SUPPORT.md) | Customers, invoices and payments received from your accounts receivable records. |
 | [**Microsoft Dynamics 365 Business Central**](./Finance/BusinessCentral) | `@memberjunction/connector-business-central` | `2.2.0` | 84 | [🟢 Live-vendor](./Finance/BusinessCentral/docs/SUPPORT.md) | Finance, sales, purchasing, inventory and master data from Business Central. |
 | [**NetSuite**](./Finance/NetSuite) | `@memberjunction/connector-netsuite` | `1.4.5` | 205 | [🟡 Honest-NA](./Finance/NetSuite/docs/SUPPORT.md) · [Setup](./Finance/NetSuite/docs/credential-setup.html) | ERP and CRM records across standard and custom record types, including saved-query reads. |

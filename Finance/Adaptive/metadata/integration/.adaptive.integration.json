@@ -1,0 +1,4002 @@
+[
+  {
+    "fields": {
+      "Name": "Adaptive",
+      "Description": "Workday Adaptive Planning FP&A connector (XML Web Services API v40). Read-only sync of versions, accounts, levels, level attributes, dimensions, attributes, currencies, calendars, time periods, security roles, raw AccountData, and modeled sheets.",
+      "ClassName": "@memberjunction/connector-adaptive",
+      "ImportPath": "@memberjunction/connector-adaptive",
+      "NavigationBaseURL": "https://login.adaptiveplanning.com",
+      "BatchMaxRequestCount": -1,
+      "BatchRequestWaitTime": -1,
+      "CredentialTypeID": "@lookup:MJ: Credential Types.Name=Adaptive",
+      "Icon": "fa-solid fa-chart-line",
+      "Configuration": {
+        "DeclaredAgainst": {
+          "sourceUrl": "https://doc.workday.com/en-us/adaptive-planning.html",
+          "apiVersion": "v40",
+          "accessedAt": "2026-12-15",
+          "liveProbedAt": "2026-12-15",
+          "note": "Catalog attributes and exportData CSV shape verified live against https://api.adaptiveplanning.com/api/v40 on 2026-12-15."
+        },
+        "AuthFlow": "native-xml-or-workday-jwt",
+        "DefaultSyncDirection": "Pull",
+        "WriteCapability": {
+          "supported": false
+        },
+        "DiscoveryIsAuthoritative": false
+      }
+    },
+    "primaryKey": {
+      "ID": "B7C3E41F-6D82-4A95-9E14-2F8A6C5D3B90"
+    },
+    "relatedEntities": {
+      "MJ: Integration Objects": [
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Instance",
+            "DisplayName": "Instance",
+            "Description": "Workday Adaptive Planning instances accessible to the API credential.",
+            "Category": "System",
+            "APIPath": "/api/v40#exportInstances",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 1,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "0B3AA873-1AD2-40CB-B5BF-A636668F5842"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Unique Adaptive Planning instance code.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0CEBA9D8-CF88-4E83-8A50-5E261CF2D3E1"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Display name of the instance.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "ED1A069E-9834-4031-A699-042D00A20963"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "sessionTimeout",
+                  "DisplayName": "Session Timeout",
+                  "Description": "Configured UI session timeout in minutes.",
+                  "Type": "integer",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "BEF8933C-5E54-4C05-9658-4D9D88372896"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "systemCurrency",
+                  "DisplayName": "System Currency",
+                  "Description": "Base currency code configured on the instance.",
+                  "Type": "nvarchar",
+                  "Length": 32,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "9A820323-9145-4872-9C05-2B0C647DCD97"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "products",
+                  "DisplayName": "Products",
+                  "Description": "Enabled product modules on the instance.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "6EE1BEB7-2487-47E0-82D3-575E29F092DD"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "options",
+                  "DisplayName": "Options",
+                  "Description": "Enabled instance configuration options.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8FBCB586-F7A2-4885-9E9A-4DDE3FDF3A87"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "features",
+                  "DisplayName": "Features",
+                  "Description": "Enabled feature flags on the instance.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D17A07C8-0D3E-434D-85E8-AD1CB19CECD0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "tenantCode",
+                  "DisplayName": "Tenant Code",
+                  "Description": "Workday or Adaptive tenant code.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "032EF316-9A45-4243-8B99-D26938781FF2"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "tenantEnv",
+                  "DisplayName": "Tenant Environment",
+                  "Description": "Environment classification (for example, prod or sandbox).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 9,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1F358F96-0DF9-4BB2-9338-3B16B0E2D2A7"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Version",
+            "DisplayName": "Version",
+            "Description": "Actuals, budgets, forecasts, and sub-versions defined in Adaptive Planning.",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportVersions",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 2,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "0BE0B8F9-9921-490A-8EF8-EAA858DFC84E"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive version ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E23DA26C-789D-4C9C-87F0-584B17ADC719"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent version ID when nested as a sub-version.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8C3A5A61-F5F1-4447-92E8-16F3289D94BD"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Full version name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "FC01681A-80E5-4517-A7D4-4B4802A4A609"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated version name.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1A1DF488-6688-4C1E-B172-BB8B963D1570"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "type",
+                  "DisplayName": "Type",
+                  "Description": "Version category such as ACTUALS or PLAN.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "57036FC0-22D9-4B56-927B-55D58907BAE5"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isVirtual",
+                  "DisplayName": "Is Virtual",
+                  "Description": "Whether the version is a virtual calculated version.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "6333B162-F08C-43DC-A066-142494207A6C"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "description",
+                  "DisplayName": "Description",
+                  "Description": "Version description text.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "346FC7F8-265C-470B-A7E5-4BC8BCFD40FA"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isDefaultVersion",
+                  "DisplayName": "Is Default Version",
+                  "Description": "Whether this is the default version on the instance.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D57F3158-509E-4589-8D48-EB2FE59109E9"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isLocked",
+                  "DisplayName": "Is Locked",
+                  "Description": "Whether data edits are locked on this version.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 9,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8525959B-AD56-438F-8E64-6E8D9849D150"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "hasAuditTrail",
+                  "DisplayName": "Has Audit Trail",
+                  "Description": "Whether cell audit trail logging is enabled.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 10,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A0FFFDA2-F722-4861-9794-861C08474567"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "enabledForWorkflow",
+                  "DisplayName": "Enabled For Workflow",
+                  "Description": "Whether planning workflow is enabled on this version.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 11,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "73C8CB32-853C-4625-9F73-686752F8D0A0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isImportable",
+                  "DisplayName": "Is Importable",
+                  "Description": "Whether data imports are allowed into this version.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 12,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "95E46CA3-B33B-469F-8F6E-0C8FA71A2CC4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isPredictive",
+                  "DisplayName": "Is Predictive",
+                  "Description": "Whether predictive forecasting is enabled on this version.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 13,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C813D034-7AED-4647-9E16-1869EE8CDDC1"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "startVer",
+                  "DisplayName": "Start Version Period",
+                  "Description": "Start period or year of the version.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 14,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A98228BE-D1EA-40DF-B4FC-42F106D68DB0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "endVer",
+                  "DisplayName": "End Version Period",
+                  "Description": "End period or year of the version.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 15,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "68A798B4-3FE5-4925-8709-69BE048732AB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "startPlan",
+                  "DisplayName": "Start Plan Period",
+                  "Description": "First plan period of a forecast or budget version.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 16,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A7D467E5-66DB-493B-A235-F42177D81126"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "endPlan",
+                  "DisplayName": "End Plan Period",
+                  "Description": "Last plan period of a forecast or budget version.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 17,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "589BB543-2F0B-41FE-ABBC-52EAEA0D4F4A"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "completedValuesThru",
+                  "DisplayName": "Completed Values Thru",
+                  "Description": "Last actuals period completed in this version.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 18,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "4CE7140C-C6BB-40BF-A5FA-95885BC66A18"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "startScroll",
+                  "DisplayName": "Start Scroll",
+                  "Description": "Default initial scroll period in sheets.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 19,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "81F0CD60-E079-4159-B393-0BF3C01F329D"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "leftScroll",
+                  "DisplayName": "Left Scroll",
+                  "Description": "Leftmost scroll boundary period.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 20,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1015797C-4E66-47E3-98E4-38C90CB7C704"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "lockLeading",
+                  "DisplayName": "Lock Leading",
+                  "Description": "Leading period lock configuration.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 21,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "9FA9C176-CFBD-4325-8405-D1E759845899"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Account",
+            "DisplayName": "Account",
+            "Description": "Chart of accounts hierarchy (GL, custom, cube, modeled, metric, and assumption accounts).",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportAccounts",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 3,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "AD307A24-71B7-482B-B1BC-1CFF5A02372D"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive account ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0D250E06-39B1-421B-A122-AD1F9E6A8F02"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent account ID in the account hierarchy.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "83E416D8-8725-4A4A-9A76-C4AEF081C0F7"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Account code identifier.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "81E0DD72-8B62-4CD0-96AE-85F695580CAB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Account display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "13DAAE61-8FEA-4D20-8AB2-32F2BD3C3DB5"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated account name.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "EF4DC241-DE63-437C-A289-1CB90241A158"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "description",
+                  "DisplayName": "Description",
+                  "Description": "Account description text.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "28E6D3EE-FBE4-4986-85E0-5454F6912A0A"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "accountTypeCode",
+                  "DisplayName": "Account Type Code",
+                  "Description": "Adaptive account type classification code.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8EC6CE4A-8A2D-46D3-BBC9-0E8D51C007C2"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "subType",
+                  "DisplayName": "Sub Type",
+                  "Description": "Account sub-type classification.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A647980D-48BA-4C4F-A20A-4F86021046BB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "timeStratum",
+                  "DisplayName": "Time Stratum",
+                  "Description": "Time granularity stratum configured for the account.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 9,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8926A633-BA19-416F-9519-A6DA3C21E9EC"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "displayAs",
+                  "DisplayName": "Display As",
+                  "Description": "Numeric display format setting.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 10,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "02CC5C83-D9B7-4DAC-B9EC-CC83FB6ECD69"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "decimalPrecision",
+                  "DisplayName": "Decimal Precision",
+                  "Description": "Decimal places displayed for values.",
+                  "Type": "integer",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 11,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "4BE2695A-3A7B-4D07-A105-505E01685D2C"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isAssumption",
+                  "DisplayName": "Is Assumption",
+                  "Description": "Whether this is an assumption account.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 12,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1F52D5FF-9A71-466B-A9B4-083C68AFA8E8"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "suppressZeroes",
+                  "DisplayName": "Suppress Zeroes",
+                  "Description": "Whether zero values are suppressed in reports.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 13,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "251130E8-27CF-47B7-9AAB-930183F5B9CD"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isDefaultRoot",
+                  "DisplayName": "Is Default Root",
+                  "Description": "Whether this account is a default root node.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 14,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "FC2C7F5F-C32A-4A75-A2CC-69F6D7769781"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "balanceType",
+                  "DisplayName": "Balance Type",
+                  "Description": "Debit or credit balance classification.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 15,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "332F5ABE-04B9-4B68-9A0E-85CD29185B5D"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isLinked",
+                  "DisplayName": "Is Linked",
+                  "Description": "Whether the account is linked to another sheet or account.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 16,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "60969F40-58E0-47AB-BFFB-2CD204EDAE1B"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "owningSheetId",
+                  "DisplayName": "Owning Sheet ID",
+                  "Description": "Internal ID of the sheet owning this account.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 17,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0439301F-D9CA-43E3-9135-494A885B2268"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isSystem",
+                  "DisplayName": "Is System",
+                  "Description": "Whether this is a system-managed account.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 18,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "F3C8610E-DC50-48F1-86DA-EC8473A697E6"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isIntercompany",
+                  "DisplayName": "Is Intercompany",
+                  "Description": "Whether intercompany eliminations apply.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 19,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C8776A46-68D7-4C89-AE61-EDD4EBDEACC6"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "dataEntryType",
+                  "DisplayName": "Data Entry Type",
+                  "Description": "Data entry mode for this account.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 20,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "B49C73A6-A8D9-4B4F-A112-566FCFB0AD49"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "planBy",
+                  "DisplayName": "Plan By",
+                  "Description": "Granularity used for planning values.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 21,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "9C353E02-D382-4C43-98F5-74316F1263D8"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "actualsBy",
+                  "DisplayName": "Actuals By",
+                  "Description": "Granularity used for actuals values.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 22,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "99247865-77C9-4EED-BD02-9F98A3DC27A4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "timeRollup",
+                  "DisplayName": "Time Rollup",
+                  "Description": "Time aggregation rule (for example, SUM or END).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 23,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D9A933CA-E524-46BC-AB09-D6BF063654D3"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "timeWeightAcctId",
+                  "DisplayName": "Time Weight Account ID",
+                  "Description": "Weighting account ID for weighted time rollups.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 24,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "58E10548-F90E-4127-8A5E-A20E6C2EEE38"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "levelDimRollup",
+                  "DisplayName": "Level/Dim Rollup",
+                  "Description": "Level and dimension aggregation rule.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 25,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1D3D9D8E-51C4-4A38-BB55-9B75E42D9575"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "levelDimWeightAcctId",
+                  "DisplayName": "Level/Dim Weight Account ID",
+                  "Description": "Weighting account ID for level/dimension rollups.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 26,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "29470A22-CD28-4ECD-AFAE-1A9D053E4089"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "rollupText",
+                  "DisplayName": "Rollup Text",
+                  "Description": "Custom rollup formula or label text.",
+                  "Type": "nvarchar",
+                  "Length": 1024,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 27,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "B0470CDD-BA34-4990-B559-37EAA19F7CC0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "startExpanded",
+                  "DisplayName": "Start Expanded",
+                  "Description": "Whether child accounts start expanded in sheets.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 28,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "002649E3-F6DA-4CF0-B208-6C3409F8ED41"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "hasSalaryDetail",
+                  "DisplayName": "Has Salary Detail",
+                  "Description": "Whether personnel salary detail applies.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 29,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "CA21F95F-A314-4CA5-8330-544AF911F61C"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "dataPrivacy",
+                  "DisplayName": "Data Privacy",
+                  "Description": "Data privacy classification.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 30,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "BCB7DAB2-A3FE-4C18-B00D-08B0F0390C50"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isBreakbackEligible",
+                  "DisplayName": "Is Breakback Eligible",
+                  "Description": "Whether breakback spreading is enabled.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 31,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "20AB79C7-E79F-492C-AD53-6339DE967F99"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "enableActuals",
+                  "DisplayName": "Enable Actuals",
+                  "Description": "Whether actuals entry is enabled on this account.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 32,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "084A40DC-68D6-45B6-9834-D2403D250F95"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isGroup",
+                  "DisplayName": "Is Group",
+                  "Description": "Whether this account is a grouping node.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 33,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "743020CD-9005-47B2-86BE-F59C345BECC4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "hasFormula",
+                  "DisplayName": "Has Formula",
+                  "Description": "Whether the account is calculated by a formula.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 34,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "7CEDB132-8051-4DA4-82F7-5377EE637BED"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isContra",
+                  "DisplayName": "Is Contra",
+                  "Description": "Whether this is a contra account.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 35,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "6306F796-81B6-468A-B0E8-79EC3E5F17BA"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "exchangeRateType",
+                  "DisplayName": "Exchange Rate Type",
+                  "Description": "Currency translation exchange rate type.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 36,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "DF640BAB-B8B2-4158-996C-C0B394153CE3"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Level",
+            "DisplayName": "Level",
+            "Description": "Organizational hierarchy nodes (companies, business units, departments, cost centers).",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportLevels",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 4,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "D075B186-58C2-4A12-AC64-FCDB0C9307C8"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive level ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "7C7D1E15-CDE6-4E3C-B52D-BDB539597C4E"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent level ID in the organization tree.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "B98C172F-8F7A-4DC3-AA25-FCCC38E68B4A"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Organization level name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A503FB0A-368A-44C4-8024-B869F744C6FF"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated level name.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "08AB06D7-DC78-49B6-A451-F09254E12DC8"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "currency",
+                  "DisplayName": "Currency",
+                  "Description": "Local currency code assigned to the level.",
+                  "Type": "nvarchar",
+                  "Length": 32,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C7CEAE9F-E126-4B3F-BD41-654C3FC9BADE"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isElimination",
+                  "DisplayName": "Is Elimination",
+                  "Description": "Whether the level is an elimination entity.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D981E1C0-7E07-4D99-A0C6-A88971CF7BBF"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isLinked",
+                  "DisplayName": "Is Linked",
+                  "Description": "Whether the level is linked across models.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "5469E210-61A3-4AFF-BF66-FC42ED6C1CFB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "hasChildren",
+                  "DisplayName": "Has Children",
+                  "Description": "Whether the level has child organization nodes.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "17048E5A-CDA2-4739-A862-1B170E3E3319"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "LevelAttribute",
+            "DisplayName": "Level Attribute",
+            "Description": "Attribute value assignments attached to organizational levels from exportLevels.",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportLevels/LevelAttribute",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 5,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "5DB020C1-CA2D-4024-A980-5AB8F469E12F"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Composite key levelId|attributeId|valueId.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "3D249ADE-AFF2-4587-9B97-BACB951FB650"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "levelId",
+                  "DisplayName": "Level ID",
+                  "Description": "ID of the organizational level.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Level&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "FEAA5947-9A19-4671-BF8A-B562CE46FF62"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "attributeId",
+                  "DisplayName": "Attribute ID",
+                  "Description": "ID of the assigned attribute definition.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Attribute&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "40524144-7217-4989-AE9F-1966E5A945AA"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Attribute Name",
+                  "Description": "Display name of the assigned attribute.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "477675ED-50C1-404C-A218-A29F9B996CD1"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "valueId",
+                  "DisplayName": "Value ID",
+                  "Description": "ID of the assigned attribute value.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=AttributeValue&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "61158EE7-FD7A-4809-90A1-BB54FC7DCF76"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "value",
+                  "DisplayName": "Value",
+                  "Description": "Display value assigned to the level.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "CE9D26F4-3AED-4A30-864E-8D71E290FE0C"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Dimension",
+            "DisplayName": "Dimension",
+            "Description": "Custom analytical dimensions (such as Product, Customer, Project, or Region).",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportDimensions",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 6,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "CF038753-A8D6-4597-92BE-232711DF50AD"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive dimension ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "4C73105D-FEBE-4F99-853F-D4486CB66309"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Dimension code identifier.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "90D1B711-1BDB-40FB-A931-4E097660D758"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Dimension display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "DA1ECF72-144A-411B-9AC8-B6FBF6692649"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated dimension name.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A61691FC-E0B7-4D86-B061-21C45969BF28"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "autoCreate",
+                  "DisplayName": "Auto Create",
+                  "Description": "Whether missing dimension values are auto-created on import.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0EDD3A3A-07CD-4907-A485-BDE612FA341F"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "listDimension",
+                  "DisplayName": "List Dimension",
+                  "Description": "Whether this dimension behaves as a flat list.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "EC7FD795-F2D7-47FC-A321-96069B8CA119"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "keepSorted",
+                  "DisplayName": "Keep Sorted",
+                  "Description": "Whether values are kept alphabetically sorted.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "43F1968A-DF5A-4A8C-812C-867EC7FF2967"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "useOnLevels",
+                  "DisplayName": "Use On Levels",
+                  "Description": "Whether this dimension is enabled on organization levels.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E891ECA4-66A6-45AD-B8BF-01BD7B9C1136"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "seqNo",
+                  "DisplayName": "Sequence Number",
+                  "Description": "Dimension display sequence number.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 9,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "17A52B92-0D5D-45B3-834B-CED31C25C6DD"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "DimensionValue",
+            "DisplayName": "Dimension Value",
+            "Description": "Hierarchical member values belonging to each custom dimension.",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportDimensions/DimensionValue",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 7,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "1E5C3003-5CD4-4E2F-B700-D850B82850AE"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive dimension value ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "250D541C-B557-4B9F-A663-645D0FA4608B"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "dimensionId",
+                  "DisplayName": "Dimension ID",
+                  "Description": "Parent dimension definition ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Dimension&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E602BDF0-E281-4CA9-B891-C01FE4BA6912"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent dimension value ID when nested.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "BF97772D-74B7-4494-8324-8436443BAE58"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Dimension value name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "3DD3A915-0E22-472E-9382-8C83AD65F0A2"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated dimension value name.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "502F83B3-7D3C-4FD8-957E-14AA3D925BB8"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "description",
+                  "DisplayName": "Description",
+                  "Description": "Dimension value description text.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "79E9288B-6CE5-4833-B905-4E33CB0B4FBF"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "DimensionFamily",
+            "DisplayName": "Dimension Family",
+            "Description": "Mappings relating groups of accounts to their applicable dimensions.",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportDimensionFamilies",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 8,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "A7D99191-62D7-4FE0-9DC2-DDC8130BEF6B"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal dimension family ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1582CA58-D3BA-4EA3-AEFE-93335B01F784"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Dimension family name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "271DBE78-D6AC-47FC-9B3C-E6D7B8DFD7C0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "accounts",
+                  "DisplayName": "Accounts",
+                  "Description": "Account IDs or codes assigned to this family.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8FAFF328-2323-493E-82EC-D497B3FADFB4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "dimensions",
+                  "DisplayName": "Dimensions",
+                  "Description": "Dimension IDs or codes assigned to this family.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "3640B0D4-4A16-4391-AC36-8303ADDAC5CF"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Attribute",
+            "DisplayName": "Attribute",
+            "Description": "Custom attribute definitions attached to levels, accounts, or dimensions.",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportAttributes",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 9,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "28B0851D-C8F8-4AB0-AA5E-314D8217E903"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive attribute ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "80B83D09-AFCE-41FB-96C1-F0427BD74E43"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Attribute code identifier.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "242A1A74-CAC6-4196-8FB4-6F41966A668D"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Attribute display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0955D5D2-5B00-4AA5-9A26-97AEFE2E32E6"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "type",
+                  "DisplayName": "Type",
+                  "Description": "Target object type for this attribute (for example, LEVEL or ACCOUNT).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "2F7CDD63-9333-449D-AB94-F79EA8800AD4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "autoCreate",
+                  "DisplayName": "Auto Create",
+                  "Description": "Whether missing values are auto-created on import.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "6823CC3E-A7F4-4B34-80EB-C1F9E747EBFB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "keepSorted",
+                  "DisplayName": "Keep Sorted",
+                  "Description": "Whether attribute values are kept sorted.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "48F953D1-25F7-417A-9032-9662AF0B0822"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "seqNo",
+                  "DisplayName": "Sequence Number",
+                  "Description": "Attribute display sequence number.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0CEEB896-EFA3-45D9-80E3-56F6BAB6D3CC"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "AttributeValue",
+            "DisplayName": "Attribute Value",
+            "Description": "Hierarchical member values belonging to each custom attribute.",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportAttributes/AttributeValue",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 10,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "BDB51AB5-584F-4BEF-8D2F-482B87477986"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive attribute value ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "3977474C-D007-43D2-B8C2-894D1F2D7762"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "attributeId",
+                  "DisplayName": "Attribute ID",
+                  "Description": "Parent attribute definition ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Attribute&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "59512D97-05C9-464E-BB6F-5E22A2E339E3"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent attribute value ID when nested.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "44BA21AA-19DA-4612-A020-2BFDF107D3E1"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Attribute value name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "18525936-694F-4E43-AEA6-18213CB9B477"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Currency",
+            "DisplayName": "Currency",
+            "Description": "Active local and reporting currencies configured on the instance.",
+            "Category": "Reference",
+            "APIPath": "/api/v40#exportActiveCurrencies",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 11,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "B4CE6ABC-798B-4B03-98C7-68A9DC20F7F6"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive currency ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "DE077BC4-6150-4185-9AB6-37326A721D26"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "ISO currency code (for example, USD).",
+                  "Type": "nvarchar",
+                  "Length": 32,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "4F8B1A6A-FBF0-4C05-AD3E-226B044483A4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "precision",
+                  "DisplayName": "Precision",
+                  "Description": "Decimal precision configured for this currency.",
+                  "Type": "integer",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A493C2F6-6B18-495A-A373-DAD4454497C9"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isReportingCurrency",
+                  "DisplayName": "Is Reporting Currency",
+                  "Description": "Whether enabled as a reporting currency.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D11D8517-621A-42B1-9F54-AB3154267A20"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isCorporateCurrency",
+                  "DisplayName": "Is Corporate Currency",
+                  "Description": "Whether this is the corporate base currency.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "9ECEDC64-C357-4DE3-9C84-AD2041906FD7"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "userDefined",
+                  "DisplayName": "User Defined",
+                  "Description": "Whether the currency is custom-defined.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1653F904-D64A-4315-895D-AAB048E106F3"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "description",
+                  "DisplayName": "Description",
+                  "Description": "Currency description text.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "FBD2CB75-B017-467C-A9D9-7D9877A94C40"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Calendar",
+            "DisplayName": "Calendar",
+            "Description": "Fiscal calendars configured in Adaptive Planning.",
+            "Category": "Time",
+            "APIPath": "/api/v40#exportCalendar",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 12,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "BC570068-8708-497B-A4A6-380B7F26BE1F"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive calendar ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0AF73931-AD1E-4F3C-BD66-C7CCC13713DD"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Calendar code identifier.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "EE65DCE7-4849-4BDD-BC95-A5BFBB4EDC65"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Calendar display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "2E870F50-C4B3-4D90-8EA7-5F8550522FFF"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isDefault",
+                  "DisplayName": "Is Default",
+                  "Description": "Whether this is the default fiscal calendar.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "9B69A6BF-6972-4194-BECF-923D2C33976B"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "TimeStratum",
+            "DisplayName": "Time Stratum",
+            "Description": "Time hierarchy levels (such as Year, Quarter, and Month) from exportTime.",
+            "Category": "Time",
+            "APIPath": "/api/v40#exportTime/TimeStratum",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 13,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "12E4C549-C9B6-468F-9357-630C04B18A59"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive time stratum ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "0ECBA1A9-9441-4421-974E-3D279F4AE075"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "calendarId",
+                  "DisplayName": "Calendar ID",
+                  "Description": "Owning fiscal calendar ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Calendar&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "20C89DD3-8F5F-4FB5-9F86-E37266A3E1C7"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent time stratum ID when nested.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "7B6E9560-295F-415B-992F-7EA63B92161A"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Stratum code (for example, year, qtr, month).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1F160BB0-A677-45B4-A14E-124E1D248962"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "label",
+                  "DisplayName": "Label",
+                  "Description": "Display label for the stratum.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C60C6451-A393-4780-A4F0-A767305F60BB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated stratum name.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C331C62F-9300-4D4F-BA9B-12E588816B17"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isDefault",
+                  "DisplayName": "Is Default",
+                  "Description": "Whether this is the default planning stratum.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A687A8BE-2296-45CC-94D9-64E299D82884"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "inUse",
+                  "DisplayName": "In Use",
+                  "Description": "Whether this stratum is actively used.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "49848A44-DAF1-4F80-8ED4-4CB0B06EBAE0"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "TimePeriod",
+            "DisplayName": "Time Period",
+            "Description": "Fiscal time periods and date boundaries from exportTime.",
+            "Category": "Time",
+            "APIPath": "/api/v40#exportTime/TimePeriod",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 14,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "F7FEEAC5-FFB8-4951-8AD1-893CE53D4CA7"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive time period ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "7D07546F-0E7B-4543-A760-1A3603D3A833"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "calendarId",
+                  "DisplayName": "Calendar ID",
+                  "Description": "Owning fiscal calendar ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Calendar&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E752942C-86CE-4657-A51B-85DF574D010F"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "stratumId",
+                  "DisplayName": "Stratum ID",
+                  "Description": "Time stratum ID (Year, Quarter, Month).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=TimeStratum&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D9368B16-EAA3-433A-842F-CB4E13F92FD0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "parentId",
+                  "DisplayName": "Parent ID",
+                  "Description": "Parent period ID (for example, quarter or year).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "38C34E90-8B79-462F-A3EC-B7C451E76970"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Period code (for example, 04/2021).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "89175E34-1921-4CB0-9214-9CF7CCF3AF12"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "label",
+                  "DisplayName": "Label",
+                  "Description": "Display label for the period.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "F624B2A4-3B35-4FD0-A18C-22C5A8F6D06A"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "shortName",
+                  "DisplayName": "Short Name",
+                  "Description": "Abbreviated period label.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "03CC9942-B3CE-4865-B545-70A2912B299B"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "timeslot",
+                  "DisplayName": "Timeslot",
+                  "Description": "Internal numeric timeslot index.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "57003ADA-CF52-4FBF-8749-536D1B2F0909"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "encodedTimePeriod",
+                  "DisplayName": "Encoded Time Period",
+                  "Description": "Adaptive encoded period token.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 9,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1DAF0474-EFF8-4120-946D-346F068B0DE3"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "start",
+                  "DisplayName": "Start Date",
+                  "Description": "Inclusive period start date (YYYY-MM-DD).",
+                  "Type": "nvarchar",
+                  "Length": 32,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 10,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "4B2FDC5C-5577-4231-956F-A38BDFD0DEE4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "end",
+                  "DisplayName": "End Date",
+                  "Description": "Inclusive period end date (YYYY-MM-DD).",
+                  "Type": "nvarchar",
+                  "Length": 32,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 11,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C95EED43-94AB-4ECC-8F0A-7EA3C12082FD"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Locale",
+            "DisplayName": "Locale",
+            "Description": "Formatting locales enabled on the Adaptive Planning instance.",
+            "Category": "Reference",
+            "APIPath": "/api/v40#exportLocales",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 15,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "64AD0B9F-086C-48E4-BADE-A17B8D947CFC"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Locale identifier code (for example, en_US).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "97A9D5BC-6AA1-4D7D-822D-7712147F11C5"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Display name of the locale.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A347C4DE-0582-4C39-A22F-987C6CA47CC3"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isDefault",
+                  "DisplayName": "Is Default",
+                  "Description": "Whether this is the default instance locale.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "8443F66F-9C86-47F7-AAD7-9EED75C1A342"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Role",
+            "DisplayName": "Role",
+            "Description": "Security roles and assigned permissions configured in Adaptive Planning.",
+            "Category": "Security",
+            "APIPath": "/api/v40#exportRoles",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 16,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "4FA4C29A-C7DF-4545-B483-0F6F8A6644EF"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive role ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "BB0DECC2-391F-4AA7-AFC8-19AC9D4959BC"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Security role display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "F9FC5488-34F3-4F61-A18B-6B507FFAB340"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "permissions",
+                  "DisplayName": "Permissions",
+                  "Description": "Comma-separated permission codes granted to the role.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C00E8E7D-A119-4C62-8D49-C6978E345602"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Group",
+            "DisplayName": "Group",
+            "Description": "User security groups configured in Adaptive Planning.",
+            "Category": "Security",
+            "APIPath": "/api/v40#exportGroups",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 17,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "926A420A-9DB5-46C1-9375-BC27876DF88E"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive group ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E9EBA7BE-9DBC-400B-A00A-7CA915308D55"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "User group name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "AD8FD7CB-3F49-40B4-B01C-D0C1BBDD401F"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "isGlobal",
+                  "DisplayName": "Is Global",
+                  "Description": "Whether the group applies globally across instances.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1FFEF14B-0626-4967-A95C-21687B5E0E03"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "PermissionSet",
+            "DisplayName": "Permission Set",
+            "Description": "Permission sets defined for access control in Adaptive Planning.",
+            "Category": "Security",
+            "APIPath": "/api/v40#exportPermissionSets",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 18,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "37FA01C7-C3EC-4651-9BCF-C91B8B196993"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive permission set ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "ED64944D-45B4-46E9-90F8-489DE69A2FFA"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Permission set display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C5C50CAD-7F89-4BC9-91EE-E859405BD94D"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "permissions",
+                  "DisplayName": "Permissions",
+                  "Description": "Comma-separated permission codes in the permission set.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "83E3C98B-8FB3-4343-8589-19269E120BE3"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "User",
+            "DisplayName": "User",
+            "Description": "Adaptive Planning user accounts (requires User Admin permission).",
+            "Category": "Security",
+            "APIPath": "/api/v40#exportUsers",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 19,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "2CD00694-C136-4402-B780-7E7796F15538"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive user ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "D25C5363-A182-41F0-BB5F-24BBA4D566FF"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "guid",
+                  "DisplayName": "GUID",
+                  "Description": "Unique user GUID.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "700B483D-EDDA-4AF5-8C7E-F90B73A490B4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "login",
+                  "DisplayName": "Login",
+                  "Description": "User login email or username.",
+                  "Type": "nvarchar",
+                  "Length": 320,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1A932B90-3FAF-4314-BCC8-F0928EEB06A9"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "User full display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "3F6A0AC0-A118-46D7-96FC-75B43CFE5726"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "email",
+                  "DisplayName": "Email",
+                  "Description": "User email address.",
+                  "Type": "nvarchar",
+                  "Length": 320,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E5E08986-0536-4EC1-9F5D-FBC0BF5E3A30"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "roleId",
+                  "DisplayName": "Role ID",
+                  "Description": "Assigned security role ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "RelatedIntegrationObjectID": "@lookup:MJ: Integration Objects.Name=Role&IntegrationID=@parent:IntegrationID",
+                  "RelatedIntegrationObjectFieldName": "id",
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "19318FAA-7BBF-4CBC-800F-235E6E25CC4C"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "groupIds",
+                  "DisplayName": "Group IDs",
+                  "Description": "Comma-separated assigned user group IDs.",
+                  "Type": "nvarchar",
+                  "Length": 1024,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "A5E73B14-D60C-49DD-ADD7-461E4E7FD569"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "enabled",
+                  "DisplayName": "Enabled",
+                  "Description": "Whether the user account is active.",
+                  "Type": "boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "2717B05C-A379-4E1E-820D-3A9210328B18"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "Sheet",
+            "DisplayName": "Sheet",
+            "Description": "Standard, cube, modeled, and HTML sheets (requires sheet export permission).",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportSheets",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 20,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "6DFCF332-90FD-4BB6-82AD-D315EFC50B28"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal Adaptive sheet ID.",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "061A7797-A1CD-4EC6-A533-B43060FE029D"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Sheet display name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "C1BA05F3-ED71-4295-BA65-EE8B6B52524F"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "type",
+                  "DisplayName": "Type",
+                  "Description": "Sheet type (STANDARD, CUBE, MODELED, or HTML).",
+                  "Type": "nvarchar",
+                  "Length": 64,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "EB775FE9-3223-40D2-A6C3-B569DE71DC19"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "description",
+                  "DisplayName": "Description",
+                  "Description": "Sheet description text.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "7F7A4126-10C0-4203-B379-FDB6668F2287"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "TransactionDefinition",
+            "DisplayName": "Transaction Definition",
+            "Description": "Configured transaction sheet definitions (requires IMP or MANAGE_TX permission).",
+            "Category": "Planning Structure",
+            "APIPath": "/api/v40#exportTransactionDefinition",
+            "DefaultPageSize": 100,
+            "SupportsPagination": false,
+            "PaginationType": "None",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 21,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "FACA78F6-2ECD-404B-8161-9534D4A24676"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "id",
+                  "DisplayName": "ID",
+                  "Description": "Internal transaction definition ID or name.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "97F79A05-A1FF-47C4-A519-B7C70E503B65"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "name",
+                  "DisplayName": "Name",
+                  "Description": "Transaction definition name.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "DBD73075-CC44-4E7D-B924-EA2A1987D8F3"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "code",
+                  "DisplayName": "Code",
+                  "Description": "Transaction definition code.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "DF4CF648-0EDB-4734-B139-85098F9976CE"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "description",
+                  "DisplayName": "Description",
+                  "Description": "Transaction definition description.",
+                  "Type": "nvarchar",
+                  "Length": 4000,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "7D8FBA15-BAEC-47FD-BAAD-FBB77A53CF02"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "fields": {
+            "IntegrationID": "@parent:ID",
+            "Name": "AccountData",
+            "DisplayName": "Account Data",
+            "Description": "Raw exportData CSV rows across versions (default: all non-virtual versions) with period columns preserved as returned.",
+            "Category": "Financial Data",
+            "APIPath": "/api/v40#exportData",
+            "DefaultPageSize": 100,
+            "SupportsPagination": true,
+            "PaginationType": "Cursor",
+            "SupportsIncrementalSync": false,
+            "SupportsWrite": false,
+            "Sequence": 22,
+            "Status": "Active"
+          },
+          "primaryKey": {
+            "ID": "FCB8554B-8B18-4AE0-88B2-C6EF6507C64F"
+          },
+          "relatedEntities": {
+            "MJ: Integration Object Fields": [
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "RowKey",
+                  "DisplayName": "Row Key",
+                  "Description": "Deterministic composite key (Version|Account Code|Level Name|dimensions).",
+                  "Type": "nvarchar",
+                  "Length": 700,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "IsRequired": true,
+                  "IsReadOnly": true,
+                  "AllowsNull": false,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "DF8345A2-BE0A-43E2-99A5-C244F5FBF9D9"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "Version",
+                  "DisplayName": "Version",
+                  "Description": "Adaptive version name exported for this row.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E5243E37-3840-4029-82F8-602BF69598D6"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "Account Name",
+                  "DisplayName": "Account Name",
+                  "Description": "Account display name from exportData CSV.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "FDBA3B2F-E325-47F8-926F-1D67283C269B"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "Account Code",
+                  "DisplayName": "Account Code",
+                  "Description": "Account code from exportData CSV.",
+                  "Type": "nvarchar",
+                  "Length": 128,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "F33120D4-B046-4785-B9B5-F25A27BC25D4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "Level Name",
+                  "DisplayName": "Level Name",
+                  "Description": "Organization level name from exportData CSV.",
+                  "Type": "nvarchar",
+                  "Length": 255,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "BA3B19E5-D325-47A9-A3C1-6496519AEFF1"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]
