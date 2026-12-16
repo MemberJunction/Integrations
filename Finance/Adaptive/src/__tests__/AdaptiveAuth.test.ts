@@ -118,6 +118,36 @@ describe('AdaptiveAuth', () => {
             expect(payload.sub).toBe('isu_user');
             expect(payload.aud).toBe('wd');
         });
+
+        it('applies a timeout AbortSignal to Workday token requests and names the step on timeout', async () => {
+            const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+            const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+            const seenSignals: Array<AbortSignal | null | undefined> = [];
+            const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+                seenSignals.push(init?.signal);
+                const abortErr = new Error('The operation was aborted');
+                abortErr.name = 'AbortError';
+                throw abortErr;
+            });
+
+            const provider = new AdaptiveAuthProvider(
+                parseAdaptiveCredentials({
+                    AuthMode: 'WorkdayJWT',
+                    WorkdayTokenUrl: 'https://wd2-impl-services1.workday.com/ccx/oauth2/acme/token',
+                    WorkdayPlanningApiUrl:
+                        'https://wd2-impl-services1.workday.com/ccx/api/adaptive/v1/acme/adaptiveAPIAccessToken',
+                    ClientId: 'client-123',
+                    Username: 'isu_adaptive',
+                    PrivateKeyPem: privateKeyPem,
+                }),
+                fetchMock as unknown as typeof fetch,
+                5000
+            );
+
+            await expect(provider.GetCredentialsXml()).rejects.toThrow(/Workday OAuth token.*timed out.*5000ms/i);
+            expect(seenSignals[0]).toBeInstanceOf(AbortSignal);
+        });
     });
 
     describe('parseAdaptiveConnectionConfig', () => {
@@ -131,7 +161,8 @@ describe('AdaptiveAuth', () => {
                 ModeledSheets: [],
                 AccountBatchSize: 5,
                 MaxRecordsPerObject: null,
-                RequestTimeoutMs: 25000,
+                RequestTimeoutMs: 30000,
+                DataRequestTimeoutMs: 120000,
                 MaxRetries: 3,
                 IncludeVirtualVersions: false,
             });

@@ -4,7 +4,8 @@ import { escapeXml } from './AdaptiveXml.js';
 export const DEFAULT_ADAPTIVE_API_ENDPOINT = 'https://api.adaptiveplanning.com/api/v40';
 export const DEFAULT_CALLER_NAME = 'MemberJunction-Adaptive';
 export const DEFAULT_ACCOUNT_BATCH_SIZE = 5;
-export const DEFAULT_REQUEST_TIMEOUT_MS = 25000;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+export const DEFAULT_DATA_REQUEST_TIMEOUT_MS = 120000;
 export const DEFAULT_MAX_RETRIES = 3;
 
 export type AdaptiveAuthMode = 'Native' | 'WorkdayJWT';
@@ -51,8 +52,10 @@ export interface AdaptiveConnectionConfig {
     AccountBatchSize: number;
     /** Optional per-object record cap for fast validation or smoke syncs; null means unlimited. */
     MaxRecordsPerObject: number | null;
-    /** HTTP timeout per XML request in milliseconds. */
+    /** HTTP timeout per metadata XML request in milliseconds. */
     RequestTimeoutMs: number;
+    /** HTTP timeout per data export (exportData / exportConfigurableModelData) request in milliseconds. */
+    DataRequestTimeoutMs: number;
     /** Maximum retry attempts for transient 429/5xx failures. */
     MaxRetries: number;
     /** Whether AccountData should include virtual/calculated versions when Versions is unset. */
@@ -131,7 +134,13 @@ export function parseAdaptiveConnectionConfig(configuration: string | null | und
         ModeledSheets: readStringList(raw.ModeledSheets ?? raw.modeledSheets),
         AccountBatchSize: clampInt(raw.AccountBatchSize ?? raw.accountBatchSize, DEFAULT_ACCOUNT_BATCH_SIZE, 1, 50),
         MaxRecordsPerObject: Number.isFinite(parsedMax) && parsedMax > 0 ? Math.floor(parsedMax) : null,
-        RequestTimeoutMs: clampInt(raw.RequestTimeoutMs ?? raw.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, 2000, 120000),
+        RequestTimeoutMs: clampInt(raw.RequestTimeoutMs ?? raw.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, 2000, 300000),
+        DataRequestTimeoutMs: clampInt(
+            raw.DataRequestTimeoutMs ?? raw.dataRequestTimeoutMs ?? raw.RequestTimeoutMs ?? raw.requestTimeoutMs,
+            DEFAULT_DATA_REQUEST_TIMEOUT_MS,
+            5000,
+            600000
+        ),
         MaxRetries: clampInt(raw.MaxRetries ?? raw.maxRetries, DEFAULT_MAX_RETRIES, 0, 6),
         IncludeVirtualVersions: Boolean(raw.IncludeVirtualVersions ?? raw.includeVirtualVersions),
     };
@@ -144,11 +153,17 @@ export function parseAdaptiveConnectionConfig(configuration: string | null | und
 export class AdaptiveAuthProvider {
     private readonly credentials: AdaptiveCredentials;
     private readonly fetchFn: typeof fetch;
+    private readonly timeoutMs: number;
     private cachedToken: CachedAccessToken | null = null;
 
-    constructor(credentials: AdaptiveCredentials, fetchFn: typeof fetch = fetch) {
+    constructor(
+        credentials: AdaptiveCredentials,
+        fetchFn: typeof fetch = fetch,
+        timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS
+    ) {
         this.credentials = credentials;
         this.fetchFn = fetchFn;
+        this.timeoutMs = timeoutMs;
     }
 
     public get Credentials(): AdaptiveCredentials {
@@ -201,11 +216,15 @@ export class AdaptiveAuthProvider {
             grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
             assertion,
         });
-        const wdRes = await this.fetchFn(this.credentials.WorkdayTokenUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: tokenBody.toString(),
-        });
+        const wdRes = await this.fetchWithTimeout(
+            this.credentials.WorkdayTokenUrl,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: tokenBody.toString(),
+            },
+            'Workday OAuth token exchange'
+        );
         if (!wdRes.ok) {
             throw new Error(`Workday OAuth token exchange failed with HTTP ${wdRes.status}`);
         }
@@ -215,10 +234,14 @@ export class AdaptiveAuthProvider {
             throw new Error('Workday OAuth token response did not contain access_token');
         }
 
-        const adaptiveRes = await this.fetchFn(this.credentials.WorkdayPlanningApiUrl, {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${wdAccessToken}`, Accept: 'application/json' },
-        });
+        const adaptiveRes = await this.fetchWithTimeout(
+            this.credentials.WorkdayPlanningApiUrl,
+            {
+                method: 'GET',
+                headers: { Authorization: `Bearer ${wdAccessToken}`, Accept: 'application/json' },
+            },
+            'Workday adaptiveAPIAccessToken request'
+        );
         if (!adaptiveRes.ok) {
             throw new Error(`Workday adaptiveAPIAccessToken request failed with HTTP ${adaptiveRes.status}`);
         }
@@ -232,6 +255,21 @@ export class AdaptiveAuthProvider {
         const ttlMs = Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec * 1000 : 1800 * 1000;
         this.cachedToken = { token: adaptiveToken, expiresAtMs: now + ttlMs };
         return adaptiveToken;
+    }
+
+    private async fetchWithTimeout(url: string, init: RequestInit, label: string): Promise<Response> {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+        try {
+            return await this.fetchFn(url, { ...init, signal: controller.signal });
+        } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') {
+                throw new Error(`${label} timed out after ${this.timeoutMs}ms`);
+            }
+            throw err;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 }
 

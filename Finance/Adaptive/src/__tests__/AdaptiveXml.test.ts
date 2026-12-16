@@ -142,6 +142,18 @@ describe('AdaptiveXml', () => {
                 expect(isAdaptivePermissionError(err)).toBe(true);
             }
         });
+
+        it('does not throw on non-error keyed warning messages when success="true" and output is present', () => {
+            const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<response success="true">
+  <messages>
+    <message key="warn-partial-info" type="WARNING">Non-fatal export notice</message>
+  </messages>
+  <output><instances><instance code="MAIN" name="Acme"/></instances></output>
+</response>`;
+            const parsed = parseAdaptiveResponse(xml, 'exportInstances');
+            expect(parsed.outputNode).not.toBeNull();
+        });
     });
 
     describe('parseCsvRaw', () => {

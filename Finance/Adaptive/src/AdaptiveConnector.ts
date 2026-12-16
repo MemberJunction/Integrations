@@ -46,22 +46,29 @@ interface SampleAwareFetchContext extends FetchContext {
     DeadlineMs?: number;
 }
 
+interface ExtendedFetchBatchResult extends FetchBatchResult {
+    SourceTotalRecords?: number;
+}
+
 interface AccountRootRef {
     code: string;
     isAssumption: boolean;
+    includeDescendants: boolean;
 }
 
 interface AccountDataCursor {
-    versionIndex: number;
-    accountBatchIndex: number;
+    versionName: string | null;
+    accountCode: string | null;
     rowOffset: number;
     emitted: number;
+    incomplete: boolean;
 }
 
 interface ModeledSheetCursor {
-    versionIndex: number;
+    versionName: string | null;
     rowOffset: number;
     emitted: number;
+    incomplete: boolean;
 }
 
 interface VersionDescriptor {
@@ -81,6 +88,8 @@ interface CachedPlanContext {
 interface CachedRecordPage {
     expiresAtMs: number;
     records: ExternalRecord[];
+    sourceTotal?: number;
+    truncated?: boolean;
 }
 
 const PLAN_CONTEXT_TTL_MS = 5 * 60 * 1000;
@@ -233,7 +242,10 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                         });
                     }
                 }
-            } catch {
+            } catch (err) {
+                if (err instanceof Error && /stable row identifier/i.test(err.message)) {
+                    throw err;
+                }
                 // Keep base key fields if sampling fails during field discovery.
             }
             return baseFields;
@@ -285,9 +297,13 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
 
         try {
             let allRecords: ExternalRecord[];
+            let sourceTotal: number | undefined;
+            let truncated = false;
             const cached = offset > 0 ? this.metadataPageCache.get(cacheKey) : undefined;
             if (cached && cached.expiresAtMs > Date.now()) {
                 allRecords = cached.records;
+                sourceTotal = cached.sourceTotal;
+                truncated = Boolean(cached.truncated);
             } else {
                 const resp = await this.CallXmlMethod(
                     ctx.CompanyIntegration,
@@ -299,10 +315,13 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                     ctx
                 );
                 const extracted = this.ExtractMetadataRecords(ctx.ObjectName, resp.outputNode);
-                allRecords =
-                    config.MaxRecordsPerObject !== null
-                        ? extracted.slice(0, config.MaxRecordsPerObject)
-                        : extracted;
+                if (config.MaxRecordsPerObject !== null && extracted.length > config.MaxRecordsPerObject) {
+                    allRecords = extracted.slice(0, config.MaxRecordsPerObject);
+                    sourceTotal = extracted.length;
+                    truncated = true;
+                } else {
+                    allRecords = extracted;
+                }
             }
 
             const pageSize = ctx.BatchSize > 0 ? ctx.BatchSize : allRecords.length;
@@ -313,17 +332,32 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
             if (hasMore) {
                 this.metadataPageCache.set(cacheKey, {
                     records: allRecords,
+                    sourceTotal,
+                    truncated,
                     expiresAtMs: Date.now() + PLAN_CONTEXT_TTL_MS,
                 });
             } else {
                 this.metadataPageCache.delete(cacheKey);
             }
 
-            return {
+            const warnings: FetchWarning[] = [];
+            if (!hasMore && truncated && sourceTotal !== undefined) {
+                warnings.push({
+                    Code: 'ADAPTIVE_RECORD_LIMIT_REACHED',
+                    Message: `${ctx.ObjectName} capped at MaxRecordsPerObject=${config.MaxRecordsPerObject} (${sourceTotal} available); marking scan incomplete to prevent orphan deletion.`,
+                });
+            }
+
+            const result: ExtendedFetchBatchResult = {
                 Records: page,
                 HasMore: hasMore,
                 NextCursor: hasMore ? `o=${nextOffset}` : undefined,
+                Warnings: warnings.length > 0 ? warnings : undefined,
             };
+            if (!hasMore && truncated && sourceTotal !== undefined) {
+                result.SourceTotalRecords = sourceTotal;
+            }
+            return result;
         } catch (err) {
             if (catalogObj.OptionalPermission && isAdaptivePermissionError(err)) {
                 const warning: FetchWarning = {
@@ -343,43 +377,74 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
 
     // ── AccountData (exportData) raw-shape cursor slicing ──────────────────────
 
-    private async FetchAccountDataBatch(ctx: SampleAwareFetchContext): Promise<FetchBatchResult> {
+    private async FetchAccountDataBatch(ctx: SampleAwareFetchContext): Promise<ExtendedFetchBatchResult> {
         const creds = await this.ResolveCredentials(ctx.CompanyIntegration, ctx.ContextUser);
         const config = parseAdaptiveConnectionConfig(ctx.CompanyIntegration.Configuration);
         const versions = await this.LoadVersions(ctx.CompanyIntegration, creds, config, ctx);
-        const accountRoots =
+        const accountRoots: AccountRootRef[] =
             config.Accounts.length > 0
-                ? config.Accounts.map((code) => ({ code, isAssumption: false }))
+                ? config.Accounts.map((code) => ({ code, isAssumption: false, includeDescendants: true }))
                 : await this.LoadAccountRoots(ctx.CompanyIntegration, creds, config, ctx);
 
-        const targetVersions = this.SelectTargetVersions(versions, config);
+        const warnings: FetchWarning[] = [];
+        const isFirstCall = !ctx.CurrentCursor;
+        if (isFirstCall && Boolean(config.TimeSpanStart) !== Boolean(config.TimeSpanEnd)) {
+            warnings.push({
+                Code: 'ADAPTIVE_PARTIAL_TIMESPAN',
+                Message: 'Only one of TimeSpanStart/TimeSpanEnd was configured; both are required to filter periods, so all periods will be exported.',
+            });
+        }
+
+        const { selected: targetVersions, missing: missingVersions } = this.SelectTargetVersions(versions, config);
+        if (isFirstCall && missingVersions.length > 0) {
+            warnings.push({
+                Code: 'ADAPTIVE_UNKNOWN_VERSION',
+                Message: `Configured version(s) not found or not exportable: ${missingVersions.join(', ')}.`,
+            });
+        }
+
         if (targetVersions.length === 0 || accountRoots.length === 0) {
-            return { Records: [], HasMore: false, NextCursor: undefined };
+            return {
+                Records: [],
+                HasMore: false,
+                NextCursor: undefined,
+                Warnings: warnings.length > 0 ? warnings : undefined,
+            };
         }
 
         const accountBatches = chunkArray(accountRoots, config.AccountBatchSize);
-        let cursor = parseAccountDataCursor(ctx.CurrentCursor);
+        const parsedCursor = parseAccountDataCursor(ctx.CurrentCursor);
+        let versionIndex = resolveVersionIndex(targetVersions, parsedCursor.versionName);
+        let accountBatchIndex = resolveAccountBatchIndex(accountBatches, parsedCursor.accountCode);
+        let rowOffset = parsedCursor.rowOffset;
+        let emitted = parsedCursor.emitted;
+        let incomplete = parsedCursor.incomplete;
         const collected: ExternalRecord[] = [];
-        const warnings: FetchWarning[] = [];
         const targetSampleCount = ctx.SampleTargetRecords ?? 50;
         const maxPerObject = ctx.IsDiscoverySample ? null : config.MaxRecordsPerObject;
 
-        while (cursor.versionIndex < targetVersions.length) {
-            if (maxPerObject !== null && cursor.emitted >= maxPerObject) {
+        while (versionIndex < targetVersions.length) {
+            if (maxPerObject !== null && emitted >= maxPerObject) {
+                warnings.push({
+                    Code: 'ADAPTIVE_RECORD_LIMIT_REACHED',
+                    Message: `AccountData capped at MaxRecordsPerObject=${maxPerObject}; marking scan incomplete to prevent orphan deletion.`,
+                });
                 return {
                     Records: collected,
                     HasMore: false,
                     NextCursor: undefined,
-                    Warnings: warnings.length > 0 ? warnings : undefined,
+                    Warnings: warnings,
+                    SourceTotalRecords: emitted + 1,
                 };
             }
 
-            const versionName = targetVersions[cursor.versionIndex];
-            const acctBatch = accountBatches[cursor.accountBatchIndex];
-            const sliceKey = `${ctx.CompanyIntegration.ID}:AccountData:${cursor.versionIndex}:${cursor.accountBatchIndex}`;
+            const versionName = targetVersions[versionIndex];
+            const acctBatch = accountBatches[accountBatchIndex];
+            const firstCode = acctBatch[0]?.code ?? '';
+            const sliceKey = `${ctx.CompanyIntegration.ID}:AccountData:${versionName}:${firstCode}`;
 
             let sliceRecords: ExternalRecord[];
-            const cachedSlice = cursor.rowOffset > 0 ? this.dataSliceCache.get(sliceKey) : undefined;
+            const cachedSlice = rowOffset > 0 ? this.dataSliceCache.get(sliceKey) : undefined;
             if (cachedSlice && cachedSlice.expiresAtMs > Date.now()) {
                 sliceRecords = cachedSlice.records;
             } else {
@@ -395,19 +460,17 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                         ctx
                     );
                     const { headers, rows } = parseCsvRaw(resp.outputText);
-                    sliceRecords = projectExportDataRows(versionName, headers, rows);
+                    sliceRecords = projectExportDataRows(versionName, headers, rows, config.Dimensions);
                 } catch (err) {
                     if (isInvalidVersionError(err)) {
                         warnings.push({
                             Code: 'ADAPTIVE_VERSION_SKIPPED',
                             Message: `Version "${versionName}" skipped for AccountData: ${err instanceof Error ? err.message : String(err)}`,
                         });
-                        cursor = {
-                            versionIndex: cursor.versionIndex + 1,
-                            accountBatchIndex: 0,
-                            rowOffset: 0,
-                            emitted: cursor.emitted,
-                        };
+                        incomplete = true;
+                        versionIndex += 1;
+                        accountBatchIndex = 0;
+                        rowOffset = 0;
                         continue;
                     }
                     throw err;
@@ -416,7 +479,13 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
 
             if (ctx.IsDiscoverySample) {
                 collected.push(...sliceRecords);
-                cursor = advanceAccountDataCursor(cursor, accountBatches.length);
+                if (accountBatchIndex + 1 < accountBatches.length) {
+                    accountBatchIndex += 1;
+                } else {
+                    versionIndex += 1;
+                    accountBatchIndex = 0;
+                }
+                rowOffset = 0;
                 if (
                     collected.length >= targetSampleCount ||
                     (ctx.DeadlineMs !== undefined && Date.now() >= ctx.DeadlineMs)
@@ -431,105 +500,176 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                 continue;
             }
 
-            if (sliceRecords.length <= cursor.rowOffset) {
+            if (sliceRecords.length <= rowOffset) {
                 this.dataSliceCache.delete(sliceKey);
-                cursor = advanceAccountDataCursor(cursor, accountBatches.length);
+                if (accountBatchIndex + 1 < accountBatches.length) {
+                    accountBatchIndex += 1;
+                } else {
+                    versionIndex += 1;
+                    accountBatchIndex = 0;
+                }
+                rowOffset = 0;
                 continue;
             }
 
-            const remainingCap = maxPerObject !== null ? Math.max(0, maxPerObject - cursor.emitted) : Infinity;
+            const remainingCap = maxPerObject !== null ? Math.max(0, maxPerObject - emitted) : Infinity;
             const pageLimit = Math.min(ctx.BatchSize > 0 ? ctx.BatchSize : sliceRecords.length, remainingCap);
-            const page = sliceRecords.slice(cursor.rowOffset, cursor.rowOffset + pageLimit);
-            const nextRowOffset = cursor.rowOffset + page.length;
-            const nextEmitted = cursor.emitted + page.length;
+            const page = sliceRecords.slice(rowOffset, rowOffset + pageLimit);
+            const nextRowOffset = rowOffset + page.length;
+            const nextEmitted = emitted + page.length;
 
             if (maxPerObject !== null && nextEmitted >= maxPerObject) {
+                const moreRowsExist =
+                    nextRowOffset < sliceRecords.length ||
+                    accountBatchIndex + 1 < accountBatches.length ||
+                    versionIndex + 1 < targetVersions.length;
                 this.dataSliceCache.delete(sliceKey);
-                return {
+                if (moreRowsExist) {
+                    warnings.push({
+                        Code: 'ADAPTIVE_RECORD_LIMIT_REACHED',
+                        Message: `AccountData capped at MaxRecordsPerObject=${maxPerObject}; marking scan incomplete to prevent orphan deletion.`,
+                    });
+                }
+                const cappedResult: ExtendedFetchBatchResult = {
                     Records: page,
                     HasMore: false,
                     NextCursor: undefined,
                     Warnings: warnings.length > 0 ? warnings : undefined,
                 };
+                if (moreRowsExist || incomplete) {
+                    cappedResult.SourceTotalRecords = nextEmitted + 1;
+                }
+                return cappedResult;
             }
 
-            let nextCursor: AccountDataCursor;
+            let nextVersionIdx = versionIndex;
+            let nextAcctIdx = accountBatchIndex;
+            let cursorRowOffset = 0;
             if (nextRowOffset < sliceRecords.length) {
                 this.dataSliceCache.set(sliceKey, {
                     records: sliceRecords,
                     expiresAtMs: Date.now() + PLAN_CONTEXT_TTL_MS,
                 });
-                nextCursor = {
-                    versionIndex: cursor.versionIndex,
-                    accountBatchIndex: cursor.accountBatchIndex,
-                    rowOffset: nextRowOffset,
-                    emitted: nextEmitted,
-                };
+                cursorRowOffset = nextRowOffset;
             } else {
                 this.dataSliceCache.delete(sliceKey);
-                nextCursor = advanceAccountDataCursor(
-                    { ...cursor, rowOffset: 0, emitted: nextEmitted },
-                    accountBatches.length
-                );
+                if (accountBatchIndex + 1 < accountBatches.length) {
+                    nextAcctIdx = accountBatchIndex + 1;
+                } else {
+                    nextVersionIdx = versionIndex + 1;
+                    nextAcctIdx = 0;
+                }
             }
 
-            const hasMore = nextCursor.versionIndex < targetVersions.length;
-            return {
+            const hasMore = nextVersionIdx < targetVersions.length;
+            const result: ExtendedFetchBatchResult = {
                 Records: page,
                 HasMore: hasMore,
-                NextCursor: hasMore ? formatAccountDataCursor(nextCursor, maxPerObject !== null) : undefined,
+                NextCursor: hasMore
+                    ? formatAccountDataCursor(
+                          {
+                              versionName: targetVersions[nextVersionIdx],
+                              accountCode: accountBatches[nextAcctIdx][0]?.code ?? '',
+                              rowOffset: cursorRowOffset,
+                              emitted: nextEmitted,
+                              incomplete,
+                          },
+                          maxPerObject !== null
+                      )
+                    : undefined,
                 Warnings: warnings.length > 0 ? warnings : undefined,
             };
+            if (!hasMore && incomplete) {
+                result.SourceTotalRecords = nextEmitted + 1;
+            }
+            return result;
         }
 
-        return {
+        const doneResult: ExtendedFetchBatchResult = {
             Records: collected,
             HasMore: false,
             NextCursor: undefined,
             Warnings: warnings.length > 0 ? warnings : undefined,
         };
+        if (incomplete) {
+            doneResult.SourceTotalRecords = emitted + collected.length + 1;
+        }
+        return doneResult;
     }
 
     // ── ModeledSheet:<Name> (exportConfigurableModelData) ────────────────────
 
-    private async FetchModeledSheetBatch(ctx: SampleAwareFetchContext): Promise<FetchBatchResult> {
+    private async FetchModeledSheetBatch(ctx: SampleAwareFetchContext): Promise<ExtendedFetchBatchResult> {
         const sheetName = ctx.ObjectName.slice(MODELED_SHEET_PREFIX.length);
         const creds = await this.ResolveCredentials(ctx.CompanyIntegration, ctx.ContextUser);
         const config = parseAdaptiveConnectionConfig(ctx.CompanyIntegration.Configuration);
         const versions = await this.LoadVersions(ctx.CompanyIntegration, creds, config, ctx);
-        const targetVersions = this.SelectTargetVersions(versions, config);
-        if (targetVersions.length === 0) {
-            return { Records: [], HasMore: false, NextCursor: undefined };
+
+        const warnings: FetchWarning[] = [];
+        const isFirstCall = !ctx.CurrentCursor;
+        if (isFirstCall && Boolean(config.TimeSpanStart) !== Boolean(config.TimeSpanEnd)) {
+            warnings.push({
+                Code: 'ADAPTIVE_PARTIAL_TIMESPAN',
+                Message: 'Only one of TimeSpanStart/TimeSpanEnd was configured; both are required to filter periods, so all periods will be exported.',
+            });
         }
 
-        let cursor = parseModeledSheetCursor(ctx.CurrentCursor);
+        const { selected: targetVersions, missing: missingVersions } = this.SelectTargetVersions(versions, config);
+        if (isFirstCall && missingVersions.length > 0) {
+            warnings.push({
+                Code: 'ADAPTIVE_UNKNOWN_VERSION',
+                Message: `Configured version(s) not found or not exportable: ${missingVersions.join(', ')}.`,
+            });
+        }
+        if (targetVersions.length === 0) {
+            return {
+                Records: [],
+                HasMore: false,
+                NextCursor: undefined,
+                Warnings: warnings.length > 0 ? warnings : undefined,
+            };
+        }
+
+        const parsedCursor = parseModeledSheetCursor(ctx.CurrentCursor);
+        let versionIndex = resolveVersionIndex(targetVersions, parsedCursor.versionName);
+        let rowOffset = parsedCursor.rowOffset;
+        let emitted = parsedCursor.emitted;
+        let incomplete = parsedCursor.incomplete;
         const collected: ExternalRecord[] = [];
-        const warnings: FetchWarning[] = [];
         const targetSampleCount = ctx.SampleTargetRecords ?? 50;
         const maxPerObject = ctx.IsDiscoverySample ? null : config.MaxRecordsPerObject;
 
-        while (cursor.versionIndex < targetVersions.length) {
-            if (maxPerObject !== null && cursor.emitted >= maxPerObject) {
+        while (versionIndex < targetVersions.length) {
+            if (maxPerObject !== null && emitted >= maxPerObject) {
+                warnings.push({
+                    Code: 'ADAPTIVE_RECORD_LIMIT_REACHED',
+                    Message: `ModeledSheet:${sheetName} capped at MaxRecordsPerObject=${maxPerObject}; marking scan incomplete to prevent orphan deletion.`,
+                });
                 return {
                     Records: collected,
                     HasMore: false,
                     NextCursor: undefined,
-                    Warnings: warnings.length > 0 ? warnings : undefined,
+                    Warnings: warnings,
+                    SourceTotalRecords: emitted + 1,
                 };
             }
 
-            const versionName = targetVersions[cursor.versionIndex];
-            const sliceKey = `${ctx.CompanyIntegration.ID}:ModeledSheet:${sheetName}:${cursor.versionIndex}`;
+            const versionName = targetVersions[versionIndex];
+            const sliceKey = `${ctx.CompanyIntegration.ID}:ModeledSheet:${sheetName}:${versionName}`;
 
             let sliceRecords: ExternalRecord[];
-            const cachedSlice = cursor.rowOffset > 0 ? this.dataSliceCache.get(sliceKey) : undefined;
+            const cachedSlice = rowOffset > 0 ? this.dataSliceCache.get(sliceKey) : undefined;
             if (cachedSlice && cachedSlice.expiresAtMs > Date.now()) {
                 sliceRecords = cachedSlice.records;
             } else {
+                const timeSpanBlock =
+                    config.TimeSpanStart && config.TimeSpanEnd
+                        ? `\n  <filters>\n    <timeSpan start="${escapeXml(config.TimeSpanStart)}" end="${escapeXml(config.TimeSpanEnd)}"/>\n  </filters>`
+                        : '';
                 const innerXml = [
                     `<version name="${escapeXml(versionName)}" isDefault="false"/>`,
-                    `<sheet name="${escapeXml(sheetName)}" isGetAllRows="true"/>`,
-                ].join('\n  ');
+                    `<modeled-sheet name="${escapeXml(sheetName)}" isGetAllRows="true" includeAllColumns="true"/>`,
+                ].join('\n  ') + timeSpanBlock;
 
                 try {
                     const resp = await this.CallXmlMethod(
@@ -542,7 +682,7 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                         ctx
                     );
                     const { headers, rows } = parseCsvRaw(resp.outputText);
-                    sliceRecords = projectModeledSheetRows(versionName, headers, rows);
+                    sliceRecords = projectModeledSheetRows(sheetName, versionName, headers, rows);
                 } catch (err) {
                     if (isAdaptivePermissionError(err)) {
                         return {
@@ -563,7 +703,9 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                             Code: 'ADAPTIVE_VERSION_SKIPPED',
                             Message: `Version "${versionName}" skipped for ModeledSheet:${sheetName}: ${err instanceof Error ? err.message : String(err)}`,
                         });
-                        cursor = { versionIndex: cursor.versionIndex + 1, rowOffset: 0, emitted: cursor.emitted };
+                        incomplete = true;
+                        versionIndex += 1;
+                        rowOffset = 0;
                         continue;
                     }
                     throw err;
@@ -572,7 +714,8 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
 
             if (ctx.IsDiscoverySample) {
                 collected.push(...sliceRecords);
-                cursor = { versionIndex: cursor.versionIndex + 1, rowOffset: 0, emitted: cursor.emitted };
+                versionIndex += 1;
+                rowOffset = 0;
                 if (
                     collected.length >= targetSampleCount ||
                     (ctx.DeadlineMs !== undefined && Date.now() >= ctx.DeadlineMs)
@@ -587,55 +730,86 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                 continue;
             }
 
-            if (sliceRecords.length <= cursor.rowOffset) {
+            if (sliceRecords.length <= rowOffset) {
                 this.dataSliceCache.delete(sliceKey);
-                cursor = { versionIndex: cursor.versionIndex + 1, rowOffset: 0, emitted: cursor.emitted };
+                versionIndex += 1;
+                rowOffset = 0;
                 continue;
             }
 
-            const remainingCap = maxPerObject !== null ? Math.max(0, maxPerObject - cursor.emitted) : Infinity;
+            const remainingCap = maxPerObject !== null ? Math.max(0, maxPerObject - emitted) : Infinity;
             const pageLimit = Math.min(ctx.BatchSize > 0 ? ctx.BatchSize : sliceRecords.length, remainingCap);
-            const page = sliceRecords.slice(cursor.rowOffset, cursor.rowOffset + pageLimit);
-            const nextRowOffset = cursor.rowOffset + page.length;
-            const nextEmitted = cursor.emitted + page.length;
+            const page = sliceRecords.slice(rowOffset, rowOffset + pageLimit);
+            const nextRowOffset = rowOffset + page.length;
+            const nextEmitted = emitted + page.length;
 
             if (maxPerObject !== null && nextEmitted >= maxPerObject) {
+                const moreRowsExist = nextRowOffset < sliceRecords.length || versionIndex + 1 < targetVersions.length;
                 this.dataSliceCache.delete(sliceKey);
-                return {
+                if (moreRowsExist) {
+                    warnings.push({
+                        Code: 'ADAPTIVE_RECORD_LIMIT_REACHED',
+                        Message: `ModeledSheet:${sheetName} capped at MaxRecordsPerObject=${maxPerObject}; marking scan incomplete to prevent orphan deletion.`,
+                    });
+                }
+                const cappedResult: ExtendedFetchBatchResult = {
                     Records: page,
                     HasMore: false,
                     NextCursor: undefined,
                     Warnings: warnings.length > 0 ? warnings : undefined,
                 };
+                if (moreRowsExist || incomplete) {
+                    cappedResult.SourceTotalRecords = nextEmitted + 1;
+                }
+                return cappedResult;
             }
 
-            let nextCursor: ModeledSheetCursor;
+            let nextVersionIdx = versionIndex;
+            let cursorRowOffset = 0;
             if (nextRowOffset < sliceRecords.length) {
                 this.dataSliceCache.set(sliceKey, {
                     records: sliceRecords,
                     expiresAtMs: Date.now() + PLAN_CONTEXT_TTL_MS,
                 });
-                nextCursor = { versionIndex: cursor.versionIndex, rowOffset: nextRowOffset, emitted: nextEmitted };
+                cursorRowOffset = nextRowOffset;
             } else {
                 this.dataSliceCache.delete(sliceKey);
-                nextCursor = { versionIndex: cursor.versionIndex + 1, rowOffset: 0, emitted: nextEmitted };
+                nextVersionIdx = versionIndex + 1;
             }
 
-            const hasMore = nextCursor.versionIndex < targetVersions.length;
-            return {
+            const hasMore = nextVersionIdx < targetVersions.length;
+            const result: ExtendedFetchBatchResult = {
                 Records: page,
                 HasMore: hasMore,
-                NextCursor: hasMore ? formatModeledSheetCursor(nextCursor, maxPerObject !== null) : undefined,
+                NextCursor: hasMore
+                    ? formatModeledSheetCursor(
+                          {
+                              versionName: targetVersions[nextVersionIdx],
+                              rowOffset: cursorRowOffset,
+                              emitted: nextEmitted,
+                              incomplete,
+                          },
+                          maxPerObject !== null
+                      )
+                    : undefined,
                 Warnings: warnings.length > 0 ? warnings : undefined,
             };
+            if (!hasMore && incomplete) {
+                result.SourceTotalRecords = nextEmitted + 1;
+            }
+            return result;
         }
 
-        return {
+        const doneResult: ExtendedFetchBatchResult = {
             Records: collected,
             HasMore: false,
             NextCursor: undefined,
             Warnings: warnings.length > 0 ? warnings : undefined,
         };
+        if (incomplete) {
+            doneResult.SourceTotalRecords = emitted + collected.length + 1;
+        }
+        return doneResult;
     }
 
     // ── Metadata XML extractors ──────────────────────────────────────────────
@@ -729,7 +903,7 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                     boolFields: ['enabled'],
                 });
             case 'Sheet':
-                return this.ExtractFlatElements(outputNode, 'sheets', 'sheet', 'id', {});
+                return this.ExtractSheets(outputNode);
             case 'TransactionDefinition':
                 return this.ExtractTransactionDefinitions(outputNode);
             default:
@@ -940,6 +1114,28 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
         return records;
     }
 
+    private ExtractSheets(outputNode: XmlNode): ExternalRecord[] {
+        const container = outputNode.children.find((c) => c.tag === 'sheets') ?? outputNode;
+        const records: ExternalRecord[] = [];
+        for (const child of container.children) {
+            const derivedType = sheetTypeFromTag(child.tag, child.attrs.type);
+            if (!derivedType) continue;
+            const id = child.attrs.id ?? '';
+            if (!id) continue;
+            records.push({
+                ExternalID: id,
+                ObjectType: 'Sheet',
+                Fields: {
+                    id,
+                    name: child.attrs.name ?? null,
+                    type: derivedType,
+                    description: child.attrs.description ?? null,
+                },
+            });
+        }
+        return records;
+    }
+
     private ExtractTransactionDefinitions(outputNode: XmlNode): ExternalRecord[] {
         const records: ExternalRecord[] = [];
         const walk = (node: XmlNode): void => {
@@ -978,10 +1174,9 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
             const resp = await this.CallXmlMethod(companyIntegration, creds, config, 'exportSheets');
             const sheetsContainer = resp.outputNode?.children.find((c) => c.tag === 'sheets') ?? resp.outputNode;
             for (const sheet of sheetsContainer?.children ?? []) {
-                if (sheet.tag !== 'sheet') continue;
-                const type = sheet.attrs.type ?? '';
+                const derivedType = sheetTypeFromTag(sheet.tag, sheet.attrs.type);
                 const name = sheet.attrs.name ?? '';
-                if (name && /model/i.test(type)) {
+                if (name && derivedType === 'MODELED') {
                     found.add(name);
                 }
             }
@@ -1054,6 +1249,19 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
         const accountsContainer =
             accountsResp.outputNode?.children.find((c) => c.tag === 'accounts') ?? accountsResp.outputNode;
 
+        const seenCodes = new Set<string>();
+        const accountRoots: AccountRootRef[] = [];
+        const addRoot = (node: XmlNode, includeDescendants: boolean): void => {
+            const code = node.attrs.code?.trim();
+            if (!code || seenCodes.has(code)) return;
+            seenCodes.add(code);
+            accountRoots.push({
+                code,
+                isAssumption: parseAdaptiveBoolean(node.attrs.isAssumption) === true,
+                includeDescendants,
+            });
+        };
+
         let frontier: XmlNode[] = (accountsContainer?.children ?? []).filter((c) => c.tag === 'account');
         for (let depth = 0; depth < 2 && frontier.length > 0 && frontier.length < 8; depth++) {
             const expanded: XmlNode[] = [];
@@ -1062,6 +1270,8 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                 const childAccts = node.children.filter((c) => c.tag === 'account');
                 const hasCodedChild = childAccts.some((c) => Boolean(c.attrs.code?.trim()));
                 if (hasCodedChild) {
+                    // Retain the coded parent itself (without descendants) so parent-level rows are not dropped.
+                    addRoot(node, false);
                     expanded.push(...childAccts);
                     didExpand = true;
                 } else {
@@ -1072,18 +1282,10 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
             frontier = expanded;
         }
 
-        const seenCodes = new Set<string>();
-        const accountRoots: AccountRootRef[] = [];
         const collectFirstCoded = (node: XmlNode): void => {
             const code = node.attrs.code?.trim();
             if (code) {
-                if (!seenCodes.has(code)) {
-                    seenCodes.add(code);
-                    accountRoots.push({
-                        code,
-                        isAssumption: parseAdaptiveBoolean(node.attrs.isAssumption) === true,
-                    });
-                }
+                addRoot(node, true);
                 return;
             }
             for (const child of node.children) {
@@ -1102,19 +1304,30 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
     private SelectTargetVersions(
         versions: VersionDescriptor[],
         config: AdaptiveConnectionConfig
-    ): string[] {
+    ): { selected: string[]; missing: string[] } {
         const isExportable = (v: VersionDescriptor): boolean =>
             !isVersionFolderType(v.type) && (config.IncludeVirtualVersions || !v.isVirtual);
 
         if (config.Versions && config.Versions.length > 0) {
             if (config.Versions.includes('*')) {
-                return versions.filter(isExportable).map((v) => v.name);
+                return { selected: versions.filter(isExportable).map((v) => v.name), missing: [] };
             }
-            const allowed = new Set(config.Versions);
-            return versions.filter((v) => allowed.has(v.name) && !isVersionFolderType(v.type)).map((v) => v.name);
+            const exportableByName = new Set(
+                versions.filter((v) => !isVersionFolderType(v.type)).map((v) => v.name)
+            );
+            const selected: string[] = [];
+            const missing: string[] = [];
+            for (const requested of config.Versions) {
+                if (exportableByName.has(requested)) {
+                    if (!selected.includes(requested)) selected.push(requested);
+                } else {
+                    missing.push(requested);
+                }
+            }
+            return { selected, missing };
         }
 
-        return versions.filter(isExportable).map((v) => v.name);
+        return { selected: versions.filter(isExportable).map((v) => v.name), missing: [] };
     }
 
     // ── Credentials & HTTP XML transport ─────────────────────────────────────
@@ -1148,11 +1361,15 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
         return parseAdaptiveCredentials(rawCreds);
     }
 
-    private GetAuthProvider(companyIntegration: MJCompanyIntegrationEntity, creds: AdaptiveCredentials): AdaptiveAuthProvider {
+    private GetAuthProvider(
+        companyIntegration: MJCompanyIntegrationEntity,
+        creds: AdaptiveCredentials,
+        timeoutMs: number
+    ): AdaptiveAuthProvider {
         const key = `${companyIntegration.ID}:${creds.AuthMode}:${creds.ApiEndpoint}:${creds.InstanceCode ?? ''}`;
         let provider = this.authCache.get(key);
         if (!provider) {
-            provider = new AdaptiveAuthProvider(creds);
+            provider = new AdaptiveAuthProvider(creds, fetch, timeoutMs);
             this.authCache.set(key, provider);
         }
         return provider;
@@ -1167,7 +1384,7 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
         extraCallAttrs = '',
         ctx?: FetchContext
     ) {
-        const auth = this.GetAuthProvider(companyIntegration, creds);
+        const auth = this.GetAuthProvider(companyIntegration, creds, config.RequestTimeoutMs);
         const credXml = await auth.GetCredentialsXml();
         const extra = extraCallAttrs ? ` ${extraCallAttrs}` : '';
         const xmlBody = [
@@ -1178,11 +1395,14 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
             '</call>',
         ].join('\n');
 
+        const isDataExport = method === 'exportData' || method === 'exportConfigurableModelData';
+        const timeoutMs = isDataExport ? config.DataRequestTimeoutMs : config.RequestTimeoutMs;
+
         if (ctx?.RateLimitAcquire) {
             await ctx.RateLimitAcquire();
         }
         try {
-            const responseXml = await this.PostXml(creds.ApiEndpoint, xmlBody, config.RequestTimeoutMs, config.MaxRetries);
+            const responseXml = await this.PostXml(creds.ApiEndpoint, xmlBody, timeoutMs, config.MaxRetries, method);
             ctx?.RateLimitReport?.();
             return parseAdaptiveResponse(responseXml, method);
         } catch (err) {
@@ -1195,7 +1415,8 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
         endpoint: string,
         xmlBody: string,
         timeoutMs: number,
-        maxRetries: number
+        maxRetries: number,
+        methodName = 'XML'
     ): Promise<string> {
         let lastErr: unknown;
 
@@ -1217,8 +1438,11 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
                     await delay(Math.min(500 * 2 ** attempt, 5000));
                     continue;
                 }
-                throw new Error(`Adaptive Planning HTTP ${res.status}: ${text.slice(0, 300)}`);
+                throw new Error(`Adaptive Planning ${methodName} HTTP ${res.status}: ${text.slice(0, 300)}`);
             } catch (err) {
+                if (err instanceof Error && err.name === 'AbortError') {
+                    throw new Error(`Adaptive Planning ${methodName} timed out after ${timeoutMs}ms`);
+                }
                 lastErr = err;
                 if (attempt < maxRetries && isTransientError(err)) {
                     await delay(Math.min(500 * 2 ** attempt, 5000));
@@ -1244,7 +1468,7 @@ function buildExportDataInnerXml(
     const accountTags = accounts
         .map(
             (a) =>
-                `<account code="${escapeXml(a.code)}" isAssumption="${a.isAssumption ? 'true' : 'false'}" includeDescendants="true"/>`
+                `<account code="${escapeXml(a.code)}" isAssumption="${a.isAssumption ? 'true' : 'false'}" includeDescendants="${a.includeDescendants ? 'true' : 'false'}"/>`
         )
         .join('\n      ');
 
@@ -1269,8 +1493,6 @@ function buildExportDataInnerXml(
     ].join('\n  ');
 }
 
-const PERIOD_HEADER_RE = /^(\d{2}\/\d{4}|FY\d{2,4}|Q[1-4][-\s/]\d{2,4}|[A-Za-z]{3}[-\s/]\d{2,4})$/;
-
 /** Prefixes digit-leading CSV headers with P_ so SQL and GraphQL identifiers stay valid. */
 function normalizeCsvFieldName(header: string): string {
     const trimmed = header.trim();
@@ -1291,20 +1513,29 @@ function normalizeCsvRowFields(row: Record<string, string | null>): Record<strin
 function projectExportDataRows(
     versionName: string,
     headers: string[],
-    rows: Record<string, string | null>[]
+    rows: Record<string, string | null>[],
+    configuredDimensions: string[]
 ): ExternalRecord[] {
-    const identityHeaders = headers.filter((h) => !PERIOD_HEADER_RE.test(h) && h !== 'Account Name');
+    const headerByLower = new Map<string, string>();
+    for (const h of headers) {
+        headerByLower.set(h.trim().toLowerCase(), h);
+    }
+
+    const accountCodeHeader = headerByLower.get('account code') ?? headerByLower.get('account name');
+    const levelNameHeader = headerByLower.get('level name');
+    const dimHeaders = configuredDimensions
+        .map((d) => headerByLower.get(d.trim().toLowerCase()))
+        .filter((h): h is string => Boolean(h));
+
     const records: ExternalRecord[] = [];
 
     for (const row of rows) {
-        const keyParts = [versionName];
-        if (identityHeaders.length > 0) {
-            for (const h of identityHeaders) {
-                keyParts.push(row[h] ?? '');
-            }
-        } else {
-            keyParts.push(row['Account Code'] ?? row['Account Name'] ?? '', row['Level Name'] ?? '');
-        }
+        const keyParts = [
+            versionName,
+            accountCodeHeader ? (row[accountCodeHeader] ?? '') : '',
+            levelNameHeader ? (row[levelNameHeader] ?? '') : '',
+            ...dimHeaders.map((h) => row[h] ?? ''),
+        ];
         const rowKey = buildExternalID(keyParts);
         records.push({
             ExternalID: rowKey,
@@ -1320,20 +1551,33 @@ function projectExportDataRows(
     return records;
 }
 
+const MODELED_SHEET_ID_HEADER_RE = /^(internal\s*id|row\s*id|id|code)$/i;
+
 function projectModeledSheetRows(
+    sheetName: string,
     versionName: string,
     headers: string[],
     rows: Record<string, string | null>[]
 ): ExternalRecord[] {
-    const idHeader = headers.find((h) => /^(row\s*id|id|code)$/i.test(h));
-    const records: ExternalRecord[] = [];
+    if (rows.length === 0) return [];
 
+    const idHeader = headers.find((h) => MODELED_SHEET_ID_HEADER_RE.test(h.trim()));
+    if (!idHeader) {
+        throw new Error(
+            `Modeled sheet "${sheetName}" export has no stable row identifier column (expected InternalID, Row ID, ID, or Code; got: ${headers.join(', ')})`
+        );
+    }
+
+    const records: ExternalRecord[] = [];
     for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
-        const keyParts = idHeader
-            ? [versionName, row[idHeader] ?? String(i)]
-            : [versionName, ...headers.filter((h) => !PERIOD_HEADER_RE.test(h)).map((h) => row[h] ?? ''), String(i)];
-        const rowKey = buildExternalID(keyParts);
+        const rawId = row[idHeader]?.trim();
+        if (!rawId) {
+            throw new Error(
+                `Modeled sheet "${sheetName}" row ${i + 1} has an empty "${idHeader}" value; a stable row identifier is required.`
+            );
+        }
+        const rowKey = buildExternalID([versionName, rawId]);
         records.push({
             ExternalID: rowKey,
             ObjectType: 'ModeledSheet',
@@ -1346,6 +1590,21 @@ function projectModeledSheetRows(
     }
 
     return records;
+}
+
+function sheetTypeFromTag(tag: string, explicitType?: string): string | null {
+    const lower = tag.toLowerCase();
+    if (lower === 'standard-sheet') return 'STANDARD';
+    if (lower === 'modeled-sheet') return 'MODELED';
+    if (lower === 'cube-sheet') return 'CUBE';
+    if (lower === 'sheet') {
+        const t = explicitType?.trim().toUpperCase();
+        if (!t) return 'STANDARD';
+        if (t.includes('MODEL')) return 'MODELED';
+        if (t.includes('CUBE')) return 'CUBE';
+        return t;
+    }
+    return null;
 }
 
 function coerceAttrs(
@@ -1375,49 +1634,70 @@ function parseMetadataOffsetCursor(cursor: string | undefined): number {
 }
 
 function parseAccountDataCursor(cursor: string | undefined): AccountDataCursor {
-    if (!cursor) return { versionIndex: 0, accountBatchIndex: 0, rowOffset: 0, emitted: 0 };
-    const m = cursor.match(/^v=(\d+)\|a=(\d+)(?:\|o=(\d+))?(?:\|t=(\d+))?$/);
-    if (!m) return { versionIndex: 0, accountBatchIndex: 0, rowOffset: 0, emitted: 0 };
+    const empty: AccountDataCursor = { versionName: null, accountCode: null, rowOffset: 0, emitted: 0, incomplete: false };
+    if (!cursor) return empty;
+    const params = new Map<string, string>();
+    for (const part of cursor.split('|')) {
+        const eq = part.indexOf('=');
+        if (eq > 0) params.set(part.slice(0, eq), part.slice(eq + 1));
+    }
+    const rawV = params.get('vn');
+    const rawA = params.get('ac');
     return {
-        versionIndex: Number(m[1]),
-        accountBatchIndex: Number(m[2]),
-        rowOffset: m[3] ? Number(m[3]) : 0,
-        emitted: m[4] ? Number(m[4]) : 0,
+        versionName: rawV !== undefined ? decodeURIComponent(rawV) : null,
+        accountCode: rawA !== undefined ? decodeURIComponent(rawA) : null,
+        rowOffset: Number(params.get('o') ?? '0') || 0,
+        emitted: Number(params.get('t') ?? '0') || 0,
+        incomplete: params.get('inc') === '1',
     };
 }
 
 function formatAccountDataCursor(cursor: AccountDataCursor, includeEmitted = false): string {
-    let out = `v=${cursor.versionIndex}|a=${cursor.accountBatchIndex}`;
-    if (cursor.rowOffset > 0) out += `|o=${cursor.rowOffset}`;
-    if (includeEmitted && cursor.emitted > 0) out += `|t=${cursor.emitted}`;
-    return out;
-}
-
-function advanceAccountDataCursor(cursor: AccountDataCursor, accountBatchCount: number): AccountDataCursor {
-    if (cursor.accountBatchIndex + 1 < accountBatchCount) {
-        return {
-            versionIndex: cursor.versionIndex,
-            accountBatchIndex: cursor.accountBatchIndex + 1,
-            rowOffset: 0,
-            emitted: cursor.emitted,
-        };
-    }
-    return { versionIndex: cursor.versionIndex + 1, accountBatchIndex: 0, rowOffset: 0, emitted: cursor.emitted };
+    const parts = [
+        `vn=${encodeURIComponent(cursor.versionName ?? '')}`,
+        `ac=${encodeURIComponent(cursor.accountCode ?? '')}`,
+    ];
+    if (cursor.rowOffset > 0) parts.push(`o=${cursor.rowOffset}`);
+    if (includeEmitted && cursor.emitted > 0) parts.push(`t=${cursor.emitted}`);
+    if (cursor.incomplete) parts.push('inc=1');
+    return parts.join('|');
 }
 
 function parseModeledSheetCursor(cursor: string | undefined): ModeledSheetCursor {
-    if (!cursor) return { versionIndex: 0, rowOffset: 0, emitted: 0 };
-    const m = cursor.match(/^v=(\d+)(?:\|o=(\d+))?(?:\|t=(\d+))?$/);
-    return m
-        ? { versionIndex: Number(m[1]), rowOffset: m[2] ? Number(m[2]) : 0, emitted: m[3] ? Number(m[3]) : 0 }
-        : { versionIndex: 0, rowOffset: 0, emitted: 0 };
+    const empty: ModeledSheetCursor = { versionName: null, rowOffset: 0, emitted: 0, incomplete: false };
+    if (!cursor) return empty;
+    const params = new Map<string, string>();
+    for (const part of cursor.split('|')) {
+        const eq = part.indexOf('=');
+        if (eq > 0) params.set(part.slice(0, eq), part.slice(eq + 1));
+    }
+    const rawV = params.get('vn');
+    return {
+        versionName: rawV !== undefined ? decodeURIComponent(rawV) : null,
+        rowOffset: Number(params.get('o') ?? '0') || 0,
+        emitted: Number(params.get('t') ?? '0') || 0,
+        incomplete: params.get('inc') === '1',
+    };
 }
 
 function formatModeledSheetCursor(cursor: ModeledSheetCursor, includeEmitted = false): string {
-    let out = `v=${cursor.versionIndex}`;
-    if (cursor.rowOffset > 0) out += `|o=${cursor.rowOffset}`;
-    if (includeEmitted && cursor.emitted > 0) out += `|t=${cursor.emitted}`;
-    return out;
+    const parts = [`vn=${encodeURIComponent(cursor.versionName ?? '')}`];
+    if (cursor.rowOffset > 0) parts.push(`o=${cursor.rowOffset}`);
+    if (includeEmitted && cursor.emitted > 0) parts.push(`t=${cursor.emitted}`);
+    if (cursor.incomplete) parts.push('inc=1');
+    return parts.join('|');
+}
+
+function resolveVersionIndex(targetVersions: string[], versionName: string | null): number {
+    if (!versionName) return 0;
+    const idx = targetVersions.indexOf(versionName);
+    return idx >= 0 ? idx : 0;
+}
+
+function resolveAccountBatchIndex(accountBatches: AccountRootRef[][], accountCode: string | null): number {
+    if (!accountCode) return 0;
+    const idx = accountBatches.findIndex((batch) => batch.some((a) => a.code === accountCode));
+    return idx >= 0 ? idx : 0;
 }
 
 function isVersionFolderType(type: string): boolean {
@@ -1450,7 +1730,7 @@ async function runBounded<T>(items: T[], limit: number, worker: (item: T) => Pro
 
 function isTransientError(err: unknown): boolean {
     if (!(err instanceof Error)) return false;
-    return err.name === 'AbortError' || /ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed/i.test(err.message);
+    return /ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed/i.test(err.message);
 }
 
 function delay(ms: number): Promise<void> {

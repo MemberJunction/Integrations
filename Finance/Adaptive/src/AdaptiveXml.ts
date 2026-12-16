@@ -202,7 +202,6 @@ export function parseAdaptiveResponse(xml: string, method: string): AdaptiveResp
         (m) =>
             root.attrs.success === 'false' ||
             m.attrs.type?.toUpperCase() === 'ERROR' ||
-            (m.attrs.key !== undefined && m.attrs.key !== '') ||
             outputNode === null
     );
 

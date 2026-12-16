@@ -297,10 +297,10 @@ describe('AdaptiveConnector', () => {
             ContextUser: MOCK_USER,
         });
 
-        // With 1 wrapper root expanded to 3 child subtrees and AccountBatchSize=1,
-        // slice 1 must stay on version 0 and advance to account batch 1 (v=0|a=1), not jump to v=1|a=0.
+        // With 1 wrapper root kept (includeDescendants=false) plus 3 expanded child subtrees and AccountBatchSize=1,
+        // slice 1 stays on Actuals and advances to the first child subtree (REV).
         expect(first.HasMore).toBe(true);
-        expect(first.NextCursor).toBe('v=0|a=1');
+        expect(first.NextCursor).toBe('vn=Actuals|ac=REV');
     });
 
     it('unions declared AccountData fields with live sampled CSV period columns in IntrospectSchema', async () => {
@@ -654,5 +654,327 @@ describe('AdaptiveConnector', () => {
             const sqlCandidate = key.replace(/[^A-Za-z0-9_]+/g, '_');
             expect(sqlCandidate).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
         }
+    });
+
+    it('discovers and parses standard-sheet, modeled-sheet, and cube-sheet elements from exportSheets', async () => {
+        const sheetsXml = `<response success="true"><output><sheets>
+            <standard-sheet id="101" name="Operating Expenses" description="OpEx"/>
+            <modeled-sheet id="1" name="Personnel" description="Headcount"/>
+            <cube-sheet id="50" name="Sales Cube" description="Allocations"/>
+        </sheets></output></response>`;
+        const connector = new TestableAdaptiveConnector((method) => {
+            if (method === 'exportSheets') return sheetsXml;
+            return `<response success="true"><output/></response>`;
+        });
+
+        const discovered = await connector.DiscoverObjects(makeCompanyIntegration(), MOCK_USER);
+        expect(discovered.map((o) => o.Name)).toContain('ModeledSheet:Personnel');
+        expect(discovered.map((o) => o.Name)).not.toContain('ModeledSheet:Operating Expenses');
+        expect(discovered.map((o) => o.Name)).not.toContain('ModeledSheet:Sales Cube');
+
+        const sheetBatch = await connector.FetchChanges({
+            CompanyIntegration: makeCompanyIntegration(),
+            ObjectName: 'Sheet',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+        expect(sheetBatch.Records).toHaveLength(3);
+        expect(sheetBatch.Records.map((r) => ({ id: r.ExternalID, type: r.Fields.type }))).toEqual([
+            { id: '101', type: 'STANDARD' },
+            { id: '1', type: 'MODELED' },
+            { id: '50', type: 'CUBE' },
+        ]);
+    });
+
+    it('sends <modeled-sheet> with isGetAllRows="true" and includeAllColumns="true" for ModeledSheet exports', async () => {
+        const connector = new TestableAdaptiveConnector((method, body) => {
+            if (method === 'exportVersions') {
+                return `<response success="true"><output><versions><version id="1" name="Budget 2026" type="PLANNING" isVirtual="0" isDefaultVersion="1"/></versions></output></response>`;
+            }
+            if (method === 'exportConfigurableModelData') {
+                expect(body).toContain('<modeled-sheet');
+                expect(body).toContain('name="Personnel"');
+                expect(body).toContain('isGetAllRows="true"');
+                expect(body).toContain('includeAllColumns="true"');
+                expect(body).not.toContain('<sheet ');
+                return `<response><output><![CDATA[InternalID,Level Name,Employee Title,01/2026
+"row-99","Engineering","Staff Engineer",15000]]></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        const batch = await connector.FetchChanges({
+            CompanyIntegration: makeCompanyIntegration(),
+            ObjectName: 'ModeledSheet:Personnel',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+        expect(batch.Records).toHaveLength(1);
+        expect(batch.Records[0].ExternalID).toBe('Budget 2026::row-99');
+    });
+
+    it('rejects a ModeledSheet export that has no stable row identifier column instead of hashing cell values', async () => {
+        const connector = new TestableAdaptiveConnector((method) => {
+            if (method === 'exportVersions') {
+                return `<response success="true"><output><versions><version id="1" name="Budget 2026" type="PLANNING" isVirtual="0" isDefaultVersion="1"/></versions></output></response>`;
+            }
+            if (method === 'exportConfigurableModelData') {
+                return `<response><output><![CDATA[Level Name,Employee Title,01/2026
+"Engineering","Staff Engineer",15000]]></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        await expect(
+            connector.FetchChanges({
+                CompanyIntegration: makeCompanyIntegration(),
+                ObjectName: 'ModeledSheet:NoIdSheet',
+                WatermarkValue: null,
+                BatchSize: 100,
+                ContextUser: MOCK_USER,
+            })
+        ).rejects.toThrow(/stable row identifier/i);
+    });
+
+    it('builds AccountData RowKey only from Version, Account Code, Level Name, and configured Dimensions regardless of period header format', async () => {
+        let value = 100;
+        const connector = new TestableAdaptiveConnector((method) => {
+            if (method === 'exportVersions') {
+                return `<response success="true"><output><versions><version id="1" name="Actuals" type="ACTUALS" isVirtual="0" isDefaultVersion="1"/></versions></output></response>`;
+            }
+            if (method === 'exportAccounts') {
+                return `<response success="true"><output><accounts><account id="10" code="REV" name="Revenue" isAssumption="0"/></accounts></output></response>`;
+            }
+            if (method === 'exportData') {
+                return `<response><output><![CDATA[Account Name,Account Code,Level Name,Region,Q1-FY26,2026,P01-2026
+"Revenue","REV","US","West",${value},${value + 1},${value + 2}]]></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        const ci = makeCompanyIntegration({ Dimensions: ['Region'] });
+        const run1 = await connector.FetchChanges({
+            CompanyIntegration: ci,
+            ObjectName: 'AccountData',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+        value = 9999;
+        const run2 = await connector.FetchChanges({
+            CompanyIntegration: ci,
+            ObjectName: 'AccountData',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+
+        expect(run1.Records[0].ExternalID).toBe('Actuals::REV::US::West');
+        expect(run2.Records[0].ExternalID).toBe(run1.Records[0].ExternalID);
+    });
+
+    it('preserves expanded parent accounts with includeDescendants="false" so parent rows are not lost', async () => {
+        const connector = new TestableAdaptiveConnector((method) => {
+            if (method === 'exportVersions') {
+                return `<response success="true"><output><versions><version id="1" name="Actuals" type="ACTUALS" isVirtual="0" isDefaultVersion="1"/></versions></output></response>`;
+            }
+            if (method === 'exportAccounts') {
+                return `<response success="true"><output><accounts>
+                    <account id="1" code="ALL" name="All Accounts" isGroup="1" isAssumption="0">
+                        <account id="2" code="REV" name="Revenue" isGroup="1" isAssumption="0"/>
+                        <account id="3" code="COGS" name="Cost of Goods" isGroup="1" isAssumption="0"/>
+                    </account>
+                </accounts></output></response>`;
+            }
+            if (method === 'exportData') {
+                return `<response><output><![CDATA[Account Name,Account Code,Level Name,01/2026
+"All","ALL","US",100]]></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        await connector.FetchChanges({
+            CompanyIntegration: makeCompanyIntegration({ AccountBatchSize: 10 }),
+            ObjectName: 'AccountData',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+
+        const exportCall = connector.sentCalls.find((c) => c.method === 'exportData');
+        expect(exportCall?.body).toContain('<account code="ALL" isAssumption="false" includeDescendants="false"/>');
+        expect(exportCall?.body).toContain('<account code="REV" isAssumption="false" includeDescendants="true"/>');
+        expect(exportCall?.body).toContain('<account code="COGS" isAssumption="false" includeDescendants="true"/>');
+    });
+
+    it('warns and reports SourceTotalRecords when MaxRecordsPerObject truncates or a version is skipped so orphans are not deleted', async () => {
+        const connector = new TestableAdaptiveConnector((method) => {
+            if (method === 'exportLevels') {
+                return `<response success="true"><output><levels>
+                    <level id="1" name="L1"/><level id="2" name="L2"/><level id="3" name="L3"/><level id="4" name="L4"/>
+                </levels></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        const batch = (await connector.FetchChanges({
+            CompanyIntegration: makeCompanyIntegration({ MaxRecordsPerObject: 2 }),
+            ObjectName: 'Level',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        })) as { Records: unknown[]; HasMore: boolean; Warnings?: Array<{ Code: string }>; SourceTotalRecords?: number };
+
+        expect(batch.Records).toHaveLength(2);
+        expect(batch.HasMore).toBe(false);
+        expect(batch.Warnings?.some((w) => w.Code === 'ADAPTIVE_RECORD_LIMIT_REACHED')).toBe(true);
+        expect(batch.SourceTotalRecords).toBe(4);
+    });
+
+    it('uses stable version name and account code in AccountData cursor so mid-run version insertions do not shift slices', async () => {
+        let includeExtraVersion = false;
+        const connector = new TestableAdaptiveConnector((method, body) => {
+            if (method === 'exportVersions') {
+                const extra = includeExtraVersion
+                    ? '<version id="0" name="New Preceding Version" type="PLANNING" isVirtual="0" isDefaultVersion="0"/>'
+                    : '';
+                return `<response success="true"><output><versions>
+                    ${extra}
+                    <version id="1" name="Actuals" type="ACTUALS" isVirtual="0" isDefaultVersion="1"/>
+                    <version id="2" name="Budget 2026" type="PLANNING" isVirtual="0" isDefaultVersion="0"/>
+                </versions></output></response>`;
+            }
+            if (method === 'exportAccounts') {
+                return `<response success="true"><output><accounts>
+                    <account id="10" code="REV" name="Revenue" isAssumption="0"/>
+                    <account id="20" code="EXP" name="Expense" isAssumption="0"/>
+                </accounts></output></response>`;
+            }
+            if (method === 'exportData') {
+                const ver = body.match(/<version name="([^"]+)"/)?.[1] ?? 'Unknown';
+                const acct = body.match(/<account code="([^"]+)"/)?.[1] ?? 'Unknown';
+                return `<response><output><![CDATA[Account Name,Account Code,Level Name,01/2026
+"${acct}","${acct}","US",100]]></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        const ci = makeCompanyIntegration({ AccountBatchSize: 1 });
+        const page1 = await connector.FetchChanges({
+            CompanyIntegration: ci,
+            ObjectName: 'AccountData',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+        expect(page1.Records[0].Fields.Version).toBe('Actuals');
+        expect(page1.Records[0].Fields['Account Code']).toBe('REV');
+        expect(page1.NextCursor).toContain('Actuals');
+        expect(page1.NextCursor).toContain('EXP');
+
+        // Simulate cache expiry + new version inserted at index 0 before resuming from NextCursor
+        includeExtraVersion = true;
+        (connector as unknown as { planContextCache: Map<string, unknown> }).planContextCache.clear();
+
+        const page2 = await connector.FetchChanges({
+            CompanyIntegration: ci,
+            ObjectName: 'AccountData',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+            CurrentCursor: page1.NextCursor,
+        });
+        expect(page2.Records[0].Fields.Version).toBe('Actuals');
+        expect(page2.Records[0].Fields['Account Code']).toBe('EXP');
+    });
+
+    it('uses a longer default timeout for exportData, does not retry AbortError, and names method and timeout in the error', async () => {
+        const seenTimeouts: number[] = [];
+        class TimeoutTestConnector extends AdaptiveConnector {
+            protected override async ResolveCredentials() {
+                return {
+                    AuthMode: 'Native' as const,
+                    ApiEndpoint: 'https://api.adaptiveplanning.com/api/v40',
+                    Login: 'test@example.com',
+                    Password: 'secret',
+                    CallerName: 'MemberJunction-Test',
+                };
+            }
+            protected override async PostXml(
+                endpoint: string,
+                xmlBody: string,
+                timeoutMs: number,
+                maxRetries: number,
+                methodName?: string
+            ): Promise<string> {
+                if (xmlBody.includes('method="exportVersions"')) {
+                    return `<response success="true"><output><versions><version id="1" name="Actuals" type="ACTUALS" isVirtual="0" isDefaultVersion="1"/></versions></output></response>`;
+                }
+                if (xmlBody.includes('method="exportAccounts"')) {
+                    return `<response success="true"><output><accounts><account id="10" code="REV" name="Revenue" isAssumption="0"/></accounts></output></response>`;
+                }
+                seenTimeouts.push(timeoutMs);
+                return super.PostXml(endpoint, xmlBody, timeoutMs, maxRetries, methodName);
+            }
+        }
+
+        const originalFetch = globalThis.fetch;
+        let fetchAttempts = 0;
+        globalThis.fetch = vi.fn(async () => {
+            fetchAttempts++;
+            const err = new Error('The operation was aborted');
+            err.name = 'AbortError';
+            throw err;
+        }) as unknown as typeof fetch;
+
+        try {
+            const connector = new TimeoutTestConnector();
+            await expect(
+                connector.FetchChanges({
+                    CompanyIntegration: makeCompanyIntegration(),
+                    ObjectName: 'AccountData',
+                    WatermarkValue: null,
+                    BatchSize: 100,
+                    ContextUser: MOCK_USER,
+                })
+            ).rejects.toThrow(/exportData.*timed out.*120000ms/i);
+            expect(seenTimeouts[0]).toBeGreaterThanOrEqual(120000);
+            expect(fetchAttempts).toBe(1);
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+
+    it('emits warnings for partial TimeSpan configuration and unknown configured version names', async () => {
+        const connector = new TestableAdaptiveConnector((method) => {
+            if (method === 'exportVersions') {
+                return `<response success="true"><output><versions><version id="1" name="Actuals" type="ACTUALS" isVirtual="0" isDefaultVersion="1"/></versions></output></response>`;
+            }
+            if (method === 'exportAccounts') {
+                return `<response success="true"><output><accounts><account id="10" code="REV" name="Revenue" isAssumption="0"/></accounts></output></response>`;
+            }
+            if (method === 'exportData') {
+                return `<response><output><![CDATA[Account Name,Account Code,Level Name,01/2026
+"Revenue","REV","US",100]]></output></response>`;
+            }
+            throw new Error(`Unexpected method ${method}`);
+        });
+
+        const batch = await connector.FetchChanges({
+            CompanyIntegration: makeCompanyIntegration({
+                TimeSpanStart: '01/2026',
+                Versions: ['DoesNotExist'],
+            }),
+            ObjectName: 'AccountData',
+            WatermarkValue: null,
+            BatchSize: 100,
+            ContextUser: MOCK_USER,
+        });
+
+        expect(batch.Records).toHaveLength(0);
+        expect(batch.Warnings?.some((w) => w.Code === 'ADAPTIVE_PARTIAL_TIMESPAN')).toBe(true);
+        expect(batch.Warnings?.some((w) => w.Code === 'ADAPTIVE_UNKNOWN_VERSION')).toBe(true);
     });
 });
