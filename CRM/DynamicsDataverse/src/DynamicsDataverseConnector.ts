@@ -266,7 +266,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     public override StableOrderingKey(objectName: string): string | null {
         const obj = this.tryGetCachedObject(objectName);
         if (!obj) return null;
-        if (obj.SupportsIncrementalSync && (this.ObjectUsesChangeTracking(obj) || this.ObjectHasModifiedOn(obj))) {
+        if (this.ObjectUsesChangeTracking(obj) || this.ObjectHasModifiedOn(obj)) {
             return null;
         }
         return this.readObjectConfigString(obj, 'primaryIdAttribute')
@@ -436,8 +436,8 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         const requestedBatch = typeof ctx.BatchSize === 'number' && Number.isFinite(ctx.BatchSize) && ctx.BatchSize > 0
             ? Math.floor(ctx.BatchSize)
             : null;
-        const useDelta = obj.SupportsIncrementalSync && this.ObjectUsesChangeTracking(obj) && Boolean(ctx.WatermarkValue);
-        const watermarkIso = !useDelta && obj.SupportsIncrementalSync && this.ObjectHasModifiedOn(obj)
+        const useDelta = this.ObjectUsesChangeTracking(obj) && Boolean(ctx.WatermarkValue);
+        const watermarkIso = !useDelta && this.ObjectHasModifiedOn(obj)
             ? this.ParseWatermarkTimestamp(ctx.WatermarkValue)
             : null;
 

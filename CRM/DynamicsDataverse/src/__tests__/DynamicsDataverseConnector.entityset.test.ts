@@ -465,4 +465,62 @@ describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
         expect(connector.StableOrderingKey('account')).toBeNull();
         expect(connector.StableOrderingKey('intersect_rel')).toBe('intersect_relid');
     });
+
+    it('applies modifiedon incremental filter even when a discovered catalog object has SupportsIncrementalSync=false', async () => {
+        const connector = new DynamicsDataverseConnector();
+        const calls: HeaderCall[] = [];
+        const obj = {
+            ID: 'obj-discovered',
+            Name: 'custom_item',
+            APIPath: '/api/data/v9.2/custom_items',
+            ResponseDataKey: 'value',
+            SupportsPagination: true,
+            PaginationType: 'Cursor',
+            DefaultPageSize: null,
+            SupportsIncrementalSync: false,
+            Configuration: JSON.stringify({ primaryIdAttribute: 'custom_itemid' }),
+        };
+
+        (connector as unknown as Record<string, unknown>).GetCachedObject = () => obj;
+        (connector as unknown as Record<string, unknown>).tryGetCachedObject = () => obj;
+        (connector as unknown as Record<string, unknown>).GetCachedFields = () => [
+            { Name: 'custom_itemid', IsPrimaryKey: true },
+            { Name: 'modifiedon', IsPrimaryKey: false },
+        ];
+        (connector as unknown as Record<string, unknown>).Authenticate = async () => ({
+            Token: 'token',
+            Config: { EnvironmentUrl: ENV, MaxRetries: 0 },
+            BaseUrl: ENV,
+            ApiBaseUrl: `${ENV}/api/data/v9.2`,
+        });
+        (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (
+            url: string,
+            method: string,
+            headers: Record<string, string>
+        ) => {
+            calls.push({ url, method, headers });
+            return {
+                Status: 200,
+                Headers: {},
+                Body: {
+                    value: [{ custom_itemid: 'p-1', modifiedon: '2026-12-16T01:00:00Z' }],
+                },
+            };
+        };
+
+        expect(connector.StableOrderingKey('custom_item')).toBeNull();
+
+        const result = await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'custom_item',
+            BatchSize: 200,
+            WatermarkValue: '2026-12-15T05:37:20.929Z',
+            ContextUser: {} as never,
+        });
+
+        const parsed = new URL(calls[0]!.url);
+        expect(parsed.searchParams.get('$filter')).toBe('modifiedon ge 2026-12-15T05:37:20.929Z');
+        expect(parsed.searchParams.get('$orderby')).toBe('modifiedon asc');
+        expect(result.NewWatermarkValue).toBe('2026-12-16T01:00:00.000Z');
+    });
 });
