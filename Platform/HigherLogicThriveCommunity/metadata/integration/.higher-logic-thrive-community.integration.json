@@ -514,7 +514,7 @@
       },
       "Description": "Higher Logic Thrive Community is a member engagement and community management platform that enables organizations to connect with members through discussions, events, resource libraries, and external activity tracking via the Community API v2.0.",
       "ImportPath": "@memberjunction/connector-higher-logic-thrive-community",
-      "CredentialTypeID": "@lookup:MJ: Credential Types.Name=Basic Auth",
+      "CredentialTypeID": "@lookup:MJ: Credential Types.Name=Higher Logic Thrive Community",
       "Icon": "fa-solid fa-people-group"
     },
     "relatedEntities": {
@@ -576,7 +576,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "03C82DD8-5D58-4D3B-B734-750D9D153DE3"
@@ -599,7 +600,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "82DF36EB-D2DE-423E-804C-AEAE0298D3AD"
@@ -622,7 +624,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "07211EA7-8DAC-45AA-96BC-F2F887E301BA"
@@ -673,7 +676,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "DF353E90-E7D8-45A6-A106-AF6C7FD964B7"
@@ -724,7 +728,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 8,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "95467B21-0BFE-48EE-B2F6-7F28838763B9"
@@ -747,7 +752,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 9,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "AFC6D207-D6C6-4B3F-ACC5-E140D7E5A202"
@@ -770,7 +776,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "747E9D25-E93D-447B-B2D8-CC6A35F206C2"
@@ -793,7 +800,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 11,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "64BE0260-436D-42A2-AF28-2347B0A3DD8D"
@@ -862,7 +870,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 14,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C39A754C-DA68-44AE-80A6-A19227529B53"
@@ -885,7 +894,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 15,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2DE83D64-AE09-4D3B-8A1B-3BDFA8E798D2"
@@ -1173,7 +1183,7 @@
                   "Status": "Active",
                   "Sequence": 5,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0B892D56-6586-49A5-ABE2-FFE2C78405BB"
@@ -1515,7 +1525,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2C4FD074-1507-43D9-A5BA-4A00BACDCC3E"
@@ -1538,7 +1549,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "9560C635-7C9C-48CB-80A8-2B4426C2E1E1"
@@ -1561,7 +1573,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "B69715B8-C596-4E9B-85A9-EAB0E1F5D8C8"
@@ -1584,7 +1597,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F1ECB3C5-CB53-4EC2-B68A-696B4AA0D942"
@@ -1681,7 +1695,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "305B160D-5418-4B18-A391-7AA9356CCB10"
@@ -1891,7 +1906,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CEAF4966-4293-4250-9C46-6B505F437C79"
@@ -1935,7 +1951,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "A1613518-E3C7-48C6-9211-6860E452E918"
@@ -1979,7 +1996,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CB633BB0-7B31-463B-8A26-CEEA23677055"
@@ -2023,7 +2041,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 9,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "71FB3EA2-8C67-47B9-BD0B-8CD7BE32C34A"
@@ -2045,7 +2064,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CA18E377-E4AC-4B44-8808-516EEA8094CE"
@@ -2305,7 +2325,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "37560832-C843-4959-8AD1-4A31B6719940"
@@ -2422,7 +2443,7 @@
             "Name": "Communities",
             "DisplayName": "Communities",
             "Description": "Community — Returns a list of the Current User's joined Communities.",
-            "APIPath": "/v2.0/Communities/GetMyCommunities",
+            "APIPath": "/v2.0/Communities/GetViewableCommunities",
             "SupportsWrite": false,
             "SupportsIncrementalSync": false,
             "Category": "Communities",
@@ -2588,7 +2609,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "A85CB57B-8369-45C2-9423-867400327931"
@@ -2657,7 +2679,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "322543E0-CAEF-435B-8991-41692B5C28BA"
@@ -2680,7 +2703,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 11,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "FD1CDBE3-E697-41FD-A54C-A608D2B0A97F"
@@ -2755,7 +2779,7 @@
                   "Status": "Active",
                   "Sequence": 14,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "4B7BEE71-AA2A-4351-96D0-69229990A247"
@@ -2778,7 +2802,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 15,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "332C5A3E-EFB5-44A2-B8C8-E2492E514BF4"
@@ -2921,7 +2946,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 21,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B0344FC-BC3E-46DB-A4AB-2EC7C49DAC39"
@@ -2944,7 +2970,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 22,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "69300D21-CCB7-4A91-B3E0-B5A498AF048E"
@@ -2967,7 +2994,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 23,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "A4ABEB75-2D73-4405-861C-43164D6DAE90"
@@ -2990,7 +3018,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 24,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "91C2A891-1762-4340-99D6-DAEE40A525AD"
@@ -3013,7 +3042,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 25,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "FDF1A2FD-E2E9-4F2B-932B-C922F31AC479"
@@ -3036,7 +3066,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 26,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "A68637E3-36A0-4B04-AD58-ADA196144B00"
@@ -3087,7 +3118,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 28,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8309D8A8-6593-42CF-B54D-3A5C0F1548EF"
@@ -3133,7 +3165,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 30,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "AC0598A5-2F29-4E7E-9828-B0F2E70CC05F"
@@ -3375,7 +3408,7 @@
                   "Status": "Active",
                   "Sequence": 2,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "3B512A72-ED31-488B-A9E1-66A1EA4459B0"
@@ -3441,7 +3474,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "277ED961-A534-4B88-ABF5-468227294450"
@@ -3508,7 +3542,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 8,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F233E371-E725-4696-9757-CAA00E3B8572"
@@ -3553,7 +3588,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "BA029EAC-BFB1-4D1D-AF85-30DA2C8B48C8"
@@ -3685,7 +3721,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 16,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CD3ABFE6-DEB3-42F7-AC49-11BA521280D4"
@@ -3707,7 +3744,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 17,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CD24C9A3-2F5C-4808-AFDA-2452155B36CE"
@@ -3760,7 +3798,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 1,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F32EA669-BA49-40BB-803D-0C1A68DB9FC7"
@@ -3784,7 +3823,7 @@
                   "Status": "Active",
                   "Sequence": 2,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 2048
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "3AC68D03-F8FA-4F27-9261-E14417BC839F"
@@ -3835,7 +3874,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "B69C747B-4243-486F-801E-E4032E574508"
@@ -3858,7 +3898,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "41642757-1F8E-404E-A5F6-E8B5F33CBC63"
@@ -3881,7 +3922,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F3FD8C2D-A307-4A9E-A209-DFE551D28503"
@@ -3905,7 +3947,7 @@
                   "Status": "Active",
                   "Sequence": 7,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 320
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D8AE39DE-057D-4982-BF8B-6B4D0F362EF7"
@@ -4025,7 +4067,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 12,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "7EC6864C-CF95-418A-851C-7215D257EF72"
@@ -4048,7 +4091,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 13,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "75ED02DF-8DE0-4027-B38C-E31E1C011D5A"
@@ -4094,7 +4138,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 15,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F47C4E5D-7F49-4E1C-97EE-C033EF9578ED"
@@ -4140,7 +4185,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 17,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "7206A8C5-E308-4E69-A7AC-0E1811402A17"
@@ -4163,7 +4209,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 18,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CC6CB1E8-0240-4631-84A6-4263BF51F004"
@@ -4301,7 +4348,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 24,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "292A86FB-B714-4570-BBAC-94118E97680E"
@@ -4370,7 +4418,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 27,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "6AFCD380-6EBF-4477-9BB3-29E462CC696B"
@@ -4618,7 +4667,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 1,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F40AAD81-CFA0-4996-831D-08C2A84D8896"
@@ -4641,7 +4691,7 @@
                   "Status": "Active",
                   "Sequence": 2,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 2048
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "7FB9B820-4C78-4890-B1EF-A1C86CCCCEC0"
@@ -4663,7 +4713,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "51C6CB4F-C4BC-40F0-AE26-B5676CD00FDC"
@@ -4707,7 +4758,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "BB39EE15-EB17-48F3-81F2-5332D16F520C"
@@ -4729,7 +4781,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "226E8A39-A000-4BBC-8126-1BF768EC0F0A"
@@ -4751,7 +4804,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D869CAC9-6E03-4332-BAB9-C94F18E22134"
@@ -4774,7 +4828,7 @@
                   "Status": "Active",
                   "Sequence": 8,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 320
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CC78BACB-8E9C-454C-93B3-4CB95F3C9619"
@@ -4886,7 +4940,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 13,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D1515BA8-841A-4128-999E-92978949CA1A"
@@ -4908,7 +4963,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 14,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "EC23E6EF-ED0F-408C-935F-D0A6E40547DE"
@@ -4952,7 +5008,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 16,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "9271093E-171C-45F0-B309-F767482B59DD"
@@ -4996,7 +5053,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 18,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D54979E7-F972-40B1-8B74-F6D2B70F3393"
@@ -5018,7 +5076,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 19,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "DAE8D154-68CD-4264-8D84-64DD1F8D5B9E"
@@ -5040,7 +5099,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 20,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2CFCB2F7-DA81-4813-AF0E-815A0A0CE710"
@@ -5062,7 +5122,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 21,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "E0D1CE7D-42A3-4B45-8246-A466FA18993A"
@@ -5084,7 +5145,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 22,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "3EAAC6A1-2412-4BDA-AC20-067F90941AA6"
@@ -5106,7 +5168,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 23,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "12F6733A-F084-4699-9340-CECEDA2F9F51"
@@ -5128,7 +5191,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 24,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "6CA8BB33-C2B9-48C0-857B-280586EF05E4"
@@ -5150,7 +5214,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 25,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "4747600C-4349-4E25-BFE3-BCD39A93864C"
@@ -5172,7 +5237,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 26,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "96B9C35D-6D18-4DA6-A20B-B9E201713AF6"
@@ -5194,7 +5260,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 27,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "FB081BD5-8E90-4112-A0CB-5379181B0DF4"
@@ -5304,7 +5371,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 32,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C35E1C33-54E8-4674-ADAE-AC97B581D28C"
@@ -5348,7 +5416,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 34,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0A9AA7A2-A50B-4823-B45F-9E5FCD39ED07"
@@ -5526,7 +5595,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 42,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "073F1CF5-0018-46CE-B770-D0BC887FF1E8"
@@ -5602,7 +5672,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C8C7CF4D-6AEF-460F-A81F-A9A8C5BB290F"
@@ -5626,7 +5697,7 @@
                   "Status": "Active",
                   "Sequence": 3,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F1B3BF7B-5188-4C01-9EDC-A3E44BE3C109"
@@ -5649,7 +5720,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "A266FCF5-A275-4AA3-B795-5F3A5094326F"
@@ -5718,7 +5790,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "4AD2C497-DE27-492E-9F25-9E1715E484CD"
@@ -5879,7 +5952,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 14,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0B62A137-3DEE-4962-8326-863E04FA244C"
@@ -5902,7 +5976,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 15,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "87D6C1F7-B1DD-43DF-A5E0-EFE6F24EFB70"
@@ -5971,7 +6046,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 18,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "70C49719-BBC0-4DA8-B836-CE96AE787B25"
@@ -5994,7 +6070,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 19,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "31FC1227-24DF-4BFD-9A83-27168E6F678A"
@@ -6017,7 +6094,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 20,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "6EB89CE2-195B-4993-9B21-6E3739FE185B"
@@ -6040,7 +6118,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 21,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2F19AFCF-2D55-4227-BCCC-F54FB88C2BD4"
@@ -6063,7 +6142,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 22,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "57B602CD-D948-46A9-8773-9387307DD2D5"
@@ -6109,7 +6189,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 24,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CFCEBB7A-1CD8-47A4-A8FF-6927C166AC3D"
@@ -6193,7 +6274,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "37410CBE-A719-4C00-93FF-90360329A04F"
@@ -6217,7 +6299,7 @@
                   "Status": "Active",
                   "Sequence": 3,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D51A91EA-8781-46AF-BDBA-4FE803FB480E"
@@ -6329,7 +6411,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "66FF6DF0-B0FE-4AA3-A9E0-12B884BBC1BE"
@@ -6353,7 +6436,7 @@
                   "Status": "Active",
                   "Sequence": 3,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "1BE73EE0-244F-4CEE-A700-406BA0BCF828"
@@ -6539,7 +6622,7 @@
                   "Status": "Active",
                   "Sequence": 1,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D2D7EEAC-345F-455E-96A5-B40BD4DA4A13"
@@ -6562,7 +6645,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "E7521A97-B4BA-48FB-981B-E9F0CA36EFA7"
@@ -6636,7 +6720,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "698B9A9C-9358-47DB-8664-B6016B36D14C"
@@ -6659,7 +6744,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "DBAC5D69-8471-4E35-BDF8-CB36D1A981B5"
@@ -6682,7 +6768,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C1161B25-08A6-433C-8592-70F038152F73"
@@ -6706,7 +6793,7 @@
                   "Status": "Active",
                   "Sequence": 8,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 320
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "CE2189AE-B244-413E-91C9-BE76C4BCF3A8"
@@ -6729,7 +6816,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 9,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "1107D615-D4DA-418F-AA4E-C9C6CA0106DC"
@@ -6831,7 +6919,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 13,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "235B7788-B7C9-42AA-BF42-1D53C505EF01"
@@ -6910,7 +6999,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 16,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C2F8194A-B2CE-4015-8D38-7CB6597301E6"
@@ -6933,7 +7023,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 17,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "6743868A-EB14-4D48-8FF3-AC37EEEC7CC5"
@@ -7001,7 +7092,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 20,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "68BC5C7E-CD00-4646-917F-619A20E44A15"
@@ -7193,7 +7285,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "72FD5B76-0B99-4170-8967-6CCAFE959E2F"
@@ -7239,7 +7332,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "BC35471D-72BA-4BFC-8FF4-E0FFE02050C3"
@@ -7290,7 +7384,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "FF327B9C-3A22-49E7-8D30-1C3A907ADA6D"
@@ -7389,7 +7484,7 @@
             "Name": "Discussions",
             "DisplayName": "Discussions",
             "Description": "Discussion — Get the Discussion by its Unique Key.",
-            "APIPath": "/v2.0/Discussions/GetSubscribedDiscussions",
+            "APIPath": "/v2.0/Discussions/GetEligibleDiscussions",
             "SupportsWrite": false,
             "SupportsIncrementalSync": false,
             "Category": "Discussions",
@@ -7438,7 +7533,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C4E81655-0983-4D2D-A88C-6E2988883F46"
@@ -7460,7 +7556,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "9C35B7F6-7A83-40F7-A23F-868CC9514EE9"
@@ -7572,7 +7669,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0163231F-BCCE-4398-931E-E5101463F240"
@@ -7616,7 +7714,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "AF2EAFFE-7CA3-4BCA-846F-0C230A615449"
@@ -7726,7 +7825,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "504E5F0F-1174-4911-B3BA-98775FE4F6EE"
@@ -7748,7 +7848,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 11,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "01B1483A-6008-4BE5-9055-A1A1477BCD92"
@@ -7770,7 +7871,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 12,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C012E1B9-2257-45B6-B3D8-B502D073430B"
@@ -7847,7 +7949,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "EEEDEA2E-9C74-49B3-8AAD-2AC0719CF139"
@@ -7870,7 +7973,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8EFAAE6B-3974-44B6-A912-B874E47F55EC"
@@ -7893,7 +7997,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "7D7670BA-5FC9-4C2F-9E30-B152068A83E3"
@@ -7917,7 +8022,7 @@
                   "Status": "Active",
                   "Sequence": 5,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 320
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D5E6B172-7362-4A03-AF7D-D4B131B139B2"
@@ -7940,7 +8045,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "30F49050-4E64-4E84-A9D4-D77EBBD1CFD2"
@@ -7963,7 +8069,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "797CF397-3E58-41DA-AC7F-2723769750F9"
@@ -7986,7 +8093,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 8,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "DF49960B-7774-4E2F-9DB8-574ECBC9985D"
@@ -8010,7 +8118,7 @@
                   "Status": "Active",
                   "Sequence": 9,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 2048
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "B43163F6-D1C0-4C1B-BA03-E9442D102EC8"
@@ -8033,7 +8141,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "DA517E66-9B7B-4FA1-9518-6CA18BC81573"
@@ -8176,7 +8285,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 16,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "1AE5DFA2-BB03-427A-A5E3-0A1A4DB724C7"
@@ -8295,7 +8405,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "EC0E8504-FF13-425B-A2E2-85FB5F1BDE7A"
@@ -8411,7 +8522,7 @@
                   "Status": "Active",
                   "Sequence": 9,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F5D6C1B5-7238-41AB-A4D7-8C5EAA101BF2"
@@ -8499,7 +8610,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 13,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D78899AC-E8F5-429C-9AF2-0887726E4B6A"
@@ -8697,7 +8809,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 22,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "1CFF1047-0596-43B3-8EA6-E4A690841B11"
@@ -8873,7 +8986,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 30,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "86228A0E-4AB3-4898-A6C9-5CF459838FBD"
@@ -9014,7 +9128,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "5AD23DAE-AA55-467F-A3F7-B1D9BF13638D"
@@ -9037,7 +9152,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "6EEF3BB1-E031-438B-AE16-451D9FB45C61"
@@ -9060,7 +9176,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0B8BB597-D41A-4B40-A4CB-CBADAF40C776"
@@ -9359,7 +9476,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 17,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D19204CF-BDA5-4B9A-AE4D-EFA0C589B77B"
@@ -9382,7 +9500,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 18,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "75631722-47E6-4139-A07E-E2DEC466660D"
@@ -9660,7 +9779,7 @@
             "Name": "Events",
             "DisplayName": "Events",
             "Description": "Event — Returns all Current (beginning today) and Future Events.",
-            "APIPath": "/v2.0/Events/GetUpcoming",
+            "APIPath": "/v2.0/Events/SearchCurrentAndFutureEvents",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
             "Category": "Events",
@@ -9732,7 +9851,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "22675E06-6B1C-477F-A8A1-395BD35AC97F"
@@ -9754,7 +9874,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F1E43032-9CB6-4CC4-B66C-73B68BF056B9"
@@ -9776,7 +9897,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "41408F44-8FA4-4A7E-AC2A-9169202A5AE4"
@@ -9798,7 +9920,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "13A00018-A5E6-4A88-B718-7019F6F43FF7"
@@ -9820,7 +9943,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "715A2652-FEE3-4084-ABD9-C18F4E911CCE"
@@ -10112,7 +10236,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 20,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2585E706-A8D0-46FA-8873-8B284DE41E6E"
@@ -10134,7 +10259,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 21,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "1B6B6618-3384-4AA3-87C4-BC9896776228"
@@ -10156,7 +10282,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 22,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F65A719C-835D-4160-998F-522F25060FA5"
@@ -10178,7 +10305,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 23,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "9025DAB8-162B-4335-874E-54CC7DCAB858"
@@ -10200,7 +10328,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 24,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "93D5B655-9BE2-4106-8BEA-08A733D66B8A"
@@ -10222,7 +10351,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 25,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "56E7E0B6-C716-4D46-9FE8-AB32E893EB49"
@@ -10244,7 +10374,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 26,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "DBD007B4-048D-4DFB-9A7C-6F7E4101FC83"
@@ -10267,7 +10398,7 @@
                   "Status": "Active",
                   "Sequence": 27,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 2048
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "F5070649-0492-43B0-AEA8-45D4C43D8D4D"
@@ -10355,7 +10486,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 31,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "B72398C2-F67B-4D77-B674-801A9960F425"
@@ -10443,7 +10575,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 35,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2D30EF67-2770-42CC-971E-E8667AA48333"
@@ -10619,7 +10752,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 43,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "972316F3-F438-4B4A-A5AC-F6A4073332F0"
@@ -10641,7 +10775,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 44,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2B01686F-A845-4FC4-8994-F25C04AAE9C7"
@@ -10663,7 +10798,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 45,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C92EAD01-2D6E-4FA1-A859-03091F36BCC9"
@@ -10685,7 +10821,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 46,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "26C38E82-6842-4F08-AE3D-6E4666B5D028"
@@ -10707,7 +10844,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 47,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "24ABAA62-9897-4B26-8CE6-DF5A26F23D21"
@@ -10729,7 +10867,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 48,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8058F5A1-5308-47A3-BF57-2B3469ADF859"
@@ -10751,7 +10890,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 49,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C989952E-630D-464E-BB8B-4A2FE7F2A5B5"
@@ -10795,7 +10935,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 51,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "69C7CFB5-3E87-4A43-9C39-A01A9257FB88"
@@ -10883,7 +11024,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 55,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8AB10949-C252-4428-9DE7-B5FB750DA7E0"
@@ -10971,7 +11113,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 59,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D22EBC04-9AAB-47FD-B198-88C8107B4A1D"
@@ -11037,7 +11180,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 62,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2279C5B5-6CB0-4E26-84F3-378CD117B761"
@@ -11103,7 +11247,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 65,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "A357267D-4ECF-42C8-97F6-4FCD89AA13E7"
@@ -11191,7 +11336,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 69,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "29B7FCDA-84DF-46C0-AEE6-33EB98185357"
@@ -11403,7 +11549,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "5C1863FC-C0FD-40F2-A7F0-F1BF102A64CE"
@@ -11426,7 +11573,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 8,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "E7C82520-6DD3-44D1-974F-7BE431E39D61"
@@ -11449,7 +11597,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 9,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "3797C17F-FE0D-442C-A0DE-B20BC024089F"
@@ -11633,7 +11782,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 17,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "57D390ED-F446-4CCA-A137-58063773605D"
@@ -11656,7 +11806,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 18,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "73997F8A-5606-4FEE-89BD-F3532A8AF2CA"
@@ -11679,7 +11830,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 19,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "772E9E48-523F-42D2-A1AF-998461CC0C70"
@@ -11740,7 +11892,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 1,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "327700AC-03D5-4557-BC8A-2B8CABF7CE49"
@@ -11816,7 +11969,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 1,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "26E97FDE-D98B-4212-95EF-BC5DCDE98803"
@@ -11887,10 +12041,10 @@
                   "Type": "String",
                   "IsRequired": true,
                   "IsReadOnly": true,
-                  "IsPrimaryKey": false,
+                  "IsPrimaryKey": true,
                   "IsUniqueKey": true,
                   "RelatedIntegrationObjectFieldName": "IdeationKey",
-                  "AllowsNull": true,
+                  "AllowsNull": false,
                   "Status": "Active",
                   "Sequence": 1,
                   "Configuration": {
@@ -12033,7 +12187,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "EA3946FC-A714-48F1-81F7-D193C9B2E9AD"
@@ -12057,7 +12212,7 @@
                   "Status": "Active",
                   "Sequence": 3,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "FAFB7C18-0218-4C66-ADFC-5E7FAF84E1C1"
@@ -12080,7 +12235,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8096445C-C1A4-4358-8B19-46A82E79D5D5"
@@ -12421,7 +12577,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "98F397C7-4E21-4A5E-B6DA-4147562E15FB"
@@ -12583,7 +12740,7 @@
                   "Status": "Active",
                   "Sequence": 10,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "4847C017-B79F-4DF3-A179-538E9409572C"
@@ -12834,7 +12991,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "14A46478-D587-403B-B52F-4E154961ACD9"
@@ -12857,7 +13015,7 @@
                   "Status": "Active",
                   "Sequence": 3,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0720C0E4-A52D-47D7-9087-A108A02924C7"
@@ -12950,7 +13108,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 7,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "86283E06-D05F-43F0-9C51-1B954D7F8C6C"
@@ -12972,7 +13131,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 8,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "9FCBA967-8FE3-41B7-AE15-3351664E915E"
@@ -12994,7 +13154,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 9,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "651E8C10-8C4F-4015-B0CB-10489A73515F"
@@ -13016,7 +13177,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 10,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "46150156-C48D-4A13-A189-ADB06F046FC2"
@@ -13170,7 +13332,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 17,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "08479F3F-872E-4419-80F7-C98B13634309"
@@ -13515,7 +13678,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 9,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "101FC227-3183-470F-8E6E-70D032A22ADB"
@@ -13559,7 +13723,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 11,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "3629BCA5-FF0E-4397-90D1-6FED28A3B8B8"
@@ -13581,7 +13746,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 12,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "2AA7D48E-3DAB-4D75-B73A-2C41C6C97064"
@@ -13735,7 +13901,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 19,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "BC4E6860-44F8-4985-BB4C-CEE5688A3457"
@@ -13757,7 +13924,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 20,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "6C26BCA9-C624-49D9-9BEF-87DD63AAB623"
@@ -13856,7 +14024,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "0E611EEF-E449-49DC-A67A-401405AA8AFB"
@@ -13881,7 +14050,7 @@
             "Name": "VolunteerOpportunities",
             "DisplayName": "Volunteer Opportunities",
             "Description": "VolunteerOpportunity — Returns a list of active Volunteer Opportunities in the system.",
-            "APIPath": "/v2.0/Volunteer/GetUpcomingVolunteerOpportunities",
+            "APIPath": "/v2.0/Volunteer/GetVolunteerOpportunityList",
             "SupportsWrite": false,
             "SupportsIncrementalSync": true,
             "Category": "Volunteer",
@@ -13933,7 +14102,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8166BCE8-05C8-4EED-96D2-68324E20BA77"
@@ -13957,7 +14127,7 @@
                   "Status": "Active",
                   "Sequence": 3,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 4000
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "B885CD7A-ECC5-4479-B308-08B961D24532"
@@ -13980,7 +14150,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C479FC53-4F62-4FE2-8680-5DC14333F7AE"
@@ -14003,7 +14174,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "90DCE91A-9B4B-4A23-ACB4-58F5BF1D0E31"
@@ -14026,7 +14198,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 6,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "3B3DD5B0-E740-4710-8564-86F8780226B7"
@@ -14255,7 +14428,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 16,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "75B17186-C540-4ED4-B693-E36634E50F86"
@@ -14301,7 +14475,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 18,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "ACCB7797-097D-4655-80BC-9913CE533748"
@@ -14352,7 +14527,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 20,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "C5EEFC4A-9CEA-49E0-BC4B-CCBDF1238F4A"
@@ -14376,7 +14552,7 @@
                   "Status": "Active",
                   "Sequence": 21,
                   "IntegrationObjectID": "@parent:ID",
-                  "Length": 2048
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "60F16B14-0E30-43DF-B3B8-F957A57F0B9A"
@@ -14399,7 +14575,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 22,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "B88BC987-A121-4611-B1FB-9DDCC8103732"
@@ -14422,7 +14599,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 23,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "EE2C14F9-1C0E-4AF4-AB91-4BFC4BEE2DAE"
@@ -14445,7 +14623,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 24,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "47EF67D0-96BC-4715-9E48-692A0C110DE2"
@@ -14619,7 +14798,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "640F5FF0-478B-41A3-A8E7-C1F249665610"
@@ -14803,7 +14983,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "D5E29059-DEC8-410C-AAC3-5C01FEB46EED"
@@ -14826,7 +15007,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "BEA2662F-8B47-40C7-807A-D1491B877C72"
@@ -15216,11 +15398,11 @@
                   "DisplayName": "Registrant Class Key",
                   "Description": "Convention-inferred identity (vendor-wide <SingularName>Key motif); response model undocumented due to the doc-generation bug. IsPrimaryKey deferred to runtime D4 — NOT fabricated as a PK here.",
                   "Type": "String",
-                  "IsRequired": false,
+                  "IsRequired": true,
                   "IsReadOnly": true,
-                  "IsPrimaryKey": false,
-                  "IsUniqueKey": false,
-                  "AllowsNull": true,
+                  "IsPrimaryKey": true,
+                  "IsUniqueKey": true,
+                  "AllowsNull": false,
                   "Status": "Active",
                   "Sequence": 1,
                   "IntegrationObjectID": "@parent:ID"
@@ -15231,6 +15413,172 @@
                 "sync": {
                   "lastModified": "2026-07-11T21:36:46.394Z",
                   "checksum": "62d6f33dfa637b27acd18a15fe0843c445ac31a0eb8c67200deafea7fe4388b2"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "RegistrantClassName",
+                  "DisplayName": "Registrant Class Name",
+                  "Type": "String",
+                  "Length": -1,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 1,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "016F8AA0-0639-4E87-AA54-7DE44C1FBCA8"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "RegistrantClassDescription",
+                  "DisplayName": "Registrant Class Description",
+                  "Type": "String",
+                  "Length": -1,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 2,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "1BCFAF58-A830-4D01-AE34-8A41558074C0"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "IsActive",
+                  "DisplayName": "Is Active",
+                  "Type": "Boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 3,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "5B55677B-E732-470F-AD86-CD5C7ABE5E37"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "IsDefaultMember",
+                  "DisplayName": "Is Default Member",
+                  "Type": "Boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 4,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "E1BDCBC2-AF89-4435-AA22-6E803AC065F4"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "IsDefaultNonMember",
+                  "DisplayName": "Is Default Non-Member",
+                  "Type": "Boolean",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 5,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "15374218-AF09-4F5F-AE5E-036DAAD0C5CA"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "Priority",
+                  "DisplayName": "Priority",
+                  "Type": "Int",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 6,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "96A325AE-FBD4-4629-A656-91188A16F29E"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "SecurityGroupKey",
+                  "DisplayName": "Security Group Key",
+                  "Type": "String",
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 7,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "2C583D9E-99FB-4F50-AAB4-BFE40C6E6BDB"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "SecurityGroupName",
+                  "DisplayName": "Security Group Name",
+                  "Type": "String",
+                  "Length": -1,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 8,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "FB89FC65-D3E8-4BBE-A22B-2FF1CDA2B85F"
+                }
+              },
+              {
+                "fields": {
+                  "IntegrationObjectID": "@parent:ID",
+                  "Name": "SecurityGroupDescription",
+                  "DisplayName": "Security Group Description",
+                  "Type": "String",
+                  "Length": -1,
+                  "IsPrimaryKey": false,
+                  "IsUniqueKey": false,
+                  "IsRequired": false,
+                  "IsReadOnly": true,
+                  "AllowsNull": true,
+                  "Sequence": 9,
+                  "Status": "Active"
+                },
+                "primaryKey": {
+                  "ID": "2E2F8069-CC7E-4103-A786-B3822BF88E79"
                 }
               }
             ]
@@ -15349,7 +15697,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B3E41A0-92C4-4D5A-B101-100000000004"
@@ -15361,7 +15710,7 @@
                   "DisplayName": "Body",
                   "Description": "Message body content.",
                   "Type": "String",
-                  "Length": 4000,
+                  "Length": -1,
                   "IsRequired": false,
                   "IsReadOnly": false,
                   "IsPrimaryKey": false,
@@ -15518,7 +15867,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B3E41A0-92C4-4D5A-B102-200000000004"
@@ -15530,7 +15880,7 @@
                   "DisplayName": "Body",
                   "Description": "Message body content.",
                   "Type": "String",
-                  "Length": 4000,
+                  "Length": -1,
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -15630,7 +15980,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 2,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B3E41A0-92C4-4D5A-B103-300000000002"
@@ -15649,7 +16000,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 3,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B3E41A0-92C4-4D5A-B103-300000000003"
@@ -15661,7 +16013,7 @@
                   "DisplayName": "Email Address",
                   "Description": "Friend's email address.",
                   "Type": "String",
-                  "Length": 320,
+                  "Length": -1,
                   "IsRequired": false,
                   "IsReadOnly": true,
                   "IsPrimaryKey": false,
@@ -15802,7 +16154,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 4,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B3E41A0-92C4-4D5A-B104-400000000004"
@@ -15821,7 +16174,8 @@
                   "AllowsNull": true,
                   "Status": "Active",
                   "Sequence": 5,
-                  "IntegrationObjectID": "@parent:ID"
+                  "IntegrationObjectID": "@parent:ID",
+                  "Length": -1
                 },
                 "primaryKey": {
                   "ID": "8B3E41A0-92C4-4D5A-B104-400000000005"
