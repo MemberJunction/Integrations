@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Workday Adaptive Planning",
+  "description": "Workday Adaptive Planning XML Web Services API credentials. Supports both Native Adaptive credentials (Login + Password) and Workday OAuth 2.0 JWT Bearer Grant (WorkdayTokenUrl + WorkdayPlanningApiUrl + ClientId + Username + PrivateKeyPem).",
+  "properties": {
+    "AuthMode": {
+      "type": "string",
+      "title": "Authentication Mode",
+      "description": "Use 'Native' for standalone Adaptive Planning login/password accounts or 'WorkdayJWT' for Workday-unified OAuth 2.0 JWT Bearer tenants.",
+      "enum": ["Native", "WorkdayJWT"],
+      "default": "Native",
+      "isSecret": false,
+      "order": 0
+    },
+    "ApiEndpoint": {
+      "type": "string",
+      "title": "XML API Endpoint",
+      "description": "Regional Workday Adaptive Planning XML Web Services endpoint (US default: https://api.adaptiveplanning.com/api/v40; EU: https://api.adaptiveplanning.eu/api/v40; SG: https://sgapi.adaptiveplanning.com/api/v40).",
+      "default": "https://api.adaptiveplanning.com/api/v40",
+      "isSecret": false,
+      "order": 1
+    },
+    "InstanceCode": {
+      "type": "string",
+      "title": "Instance Code (Optional)",
+      "description": "Target instance code from Administration > General Setup > Code. Leave blank to use the user's default instance.",
+      "isSecret": false,
+      "order": 2
+    },
+    "Login": {
+      "type": "string",
+      "title": "Login (Native Mode)",
+      "description": "Dedicated Adaptive Planning integration user email/login (required when AuthMode is Native).",
+      "isSecret": false,
+      "order": 3
+    },
+    "Password": {
+      "type": "string",
+      "title": "Password (Native Mode)",
+      "description": "Password for the Adaptive Planning integration user (required when AuthMode is Native).",
+      "isSecret": true,
+      "order": 4
+    },
+    "WorkdayTokenUrl": {
+      "type": "string",
+      "title": "Workday OAuth Token URL (WorkdayJWT Mode)",
+      "description": "Workday OAuth 2.0 token endpoint (e.g., https://{host}/ccx/oauth2/{tenant}/token).",
+      "isSecret": false,
+      "order": 5
+    },
+    "WorkdayPlanningApiUrl": {
+      "type": "string",
+      "title": "Workday Adaptive Token URL (WorkdayJWT Mode)",
+      "description": "Workday planning API token endpoint (e.g., https://{host}/ccx/api/planning/v1/{tenant}/adaptiveAPIAccessToken).",
+      "isSecret": false,
+      "order": 6
+    },
+    "ClientId": {
+      "type": "string",
+      "title": "API Client ID (WorkdayJWT Mode)",
+      "description": "Client ID of the Workday API Client configured with JWT Bearer Grant and Adaptive Planning scope.",
+      "isSecret": false,
+      "order": 7
+    },
+    "Username": {
+      "type": "string",
+      "title": "Integration System User (WorkdayJWT Mode)",
+      "description": "Workday ISU username placed in the JWT 'sub' claim.",
+      "isSecret": false,
+      "order": 8
+    },
+    "PrivateKeyPem": {
+      "type": "string",
+      "title": "X.509 Private Key PEM (WorkdayJWT Mode)",
+      "description": "PEM-encoded RSA private key matching the X.509 certificate uploaded to the Workday API Client.",
+      "isSecret": true,
+      "format": "password",
+      "order": 9
+    },
+    "Locale": {
+      "type": "string",
+      "title": "Locale (Optional)",
+      "description": "Optional Adaptive API locale code (e.g., en_US).",
+      "isSecret": false,
+      "order": 10
+    }
+  },
+  "anyOf": [
+    { "required": ["Login", "Password"] },
+    { "required": ["WorkdayTokenUrl", "WorkdayPlanningApiUrl", "ClientId", "Username", "PrivateKeyPem"] }
+  ]
+}
