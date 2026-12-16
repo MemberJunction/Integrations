@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 55,
+  "count": 56,
   "connectors": [
     {
       "name": "Fonteva",
@@ -463,6 +463,30 @@
       "mjVersionRange": ">=5.43.0 <7.0.0",
       "repoSubpath": "Events/Spektrix",
       "installTag": "Events-Spektrix@0.2.0"
+    },
+    {
+      "name": "Adaptive",
+      "displayName": "Adaptive Connector",
+      "description": "Workday Adaptive Planning FP&A connector (XML Web Services API v40). Read-only sync of versions, accounts, levels, level attributes, dimensions, attributes, currencies, calendars, time periods, security roles, raw AccountData, and modeled sheets.",
+      "category": "Finance",
+      "tags": [
+        "adaptive",
+        "adaptive-planning",
+        "workday",
+        "finance",
+        "fpa",
+        "connector",
+        "integration"
+      ],
+      "logo": "fa-solid fa-chart-line",
+      "navigationBaseURL": "https://login.adaptiveplanning.com",
+      "objectCount": 22,
+      "className": "@memberjunction/connector-adaptive",
+      "npmPackage": "@memberjunction/connector-adaptive",
+      "version": "0.1.0",
+      "mjVersionRange": ">=5.43.0 <7.0.0",
+      "repoSubpath": "Finance/Adaptive",
+      "installTag": "Finance-Adaptive@0.1.0"
     },
     {
       "name": "Bill.com",
