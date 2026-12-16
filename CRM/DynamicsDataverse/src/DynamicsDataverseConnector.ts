@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RegisterClass } from '@memberjunction/global';
 import { Metadata, type IMetadataProvider, type UserInfo } from '@memberjunction/core';
 import type {
@@ -65,7 +66,7 @@ export interface DynamicsConnectionConfig {
     RequestTimeoutMs?: number;
     /** Minimum milliseconds between API requests. Default: 0 (governed by the engine's adaptive bucket). */
     MinRequestIntervalMs?: number;
-    /** Requested OData max page size (capped at 5000 by the service). Default: 5000. */
+    /** Requested OData max page size (capped at 5000 by the service). Default: 500. */
     MaxPageSize?: number;
 }
 
@@ -139,6 +140,9 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
 /** Default retry count for retryable (429 / 503 / 504) responses. */
 const DEFAULT_MAX_RETRIES = 5;
+
+/** Default OData page size requested via `Prefer: odata.maxpagesize`. */
+const DEFAULT_ODATA_PAGE_SIZE = 500;
 
 /** OData service hard cap on page size; the service silently ignores requests above this. */
 const MAX_ODATA_PAGE_SIZE = 5_000;
@@ -215,10 +219,18 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
      * {@link RepairEntitySetURL} for why a discovered table needs it.
      */
     private readonly entitySetCache = new Map<string, Map<string, string>>();
+    /** Environment root URL -> (lower-cased logical name -> PrimaryIdAttribute). */
+    private readonly primaryIdCache = new Map<string, Map<string, string>>();
     /** Environment root URLs whose full EntityDefinitions sweep has run, so a miss is not re-swept. */
     private readonly sweptEntitySets = new Set<string>();
-    /** Re-entry guard: the EntityDefinitions sweep issues its own requests through MakeHTTPRequest. */
-    private resolvingEntitySets = false;
+    /** In-flight EntityDefinitions sweep per environment so concurrent callers await one sweep. */
+    private readonly entitySetSweepInFlight = new Map<string, Promise<void>>();
+    /** Active FetchChanges scope carried across async calls into BuildHeaders, BuildPaginatedURL, and AppendDefaultQueryParams. */
+    private readonly fetchScope = new AsyncLocalStorage<{
+        batchSize: number | null;
+        watermarkIso: string | null;
+        skipWatermarkFilter: boolean;
+    } | undefined>();
 
     // ── Identity + capabilities ──────────────────────────────────────
 
@@ -247,13 +259,16 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     public override get MonotonicWatermark(): boolean { return true; }
 
     /**
-     * §7 — keyset/seek resume key for watermark-less objects: the table's GUID primary key
-     * (`<logicalName>id`), read from the IO's Configuration. Stable + monotonic-enough for
-     * resume-from-last-seen; `null` when no PK is known.
+     * Keyset resume key for watermark-less objects. Returns `null` when an object supports
+     * Dataverse change tracking or `modifiedon` timestamp watermarks so the engine preserves
+     * incremental watermarks instead of running unfiltered keyset scans.
      */
     public override StableOrderingKey(objectName: string): string | null {
         const obj = this.tryGetCachedObject(objectName);
         if (!obj) return null;
+        if (this.ObjectUsesChangeTracking(obj) || this.ObjectHasModifiedOn(obj)) {
+            return null;
+        }
         return this.readObjectConfigString(obj, 'primaryIdAttribute')
             ?? this.readObjectConfigString(obj, 'stableOrderingKey');
     }
@@ -375,6 +390,38 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             .map(a => this.AttributeMetadataToFieldSchema(a, primaryId));
     }
 
+    /**
+     * Samples fields through the read path and stamps Dataverse's authoritative `PrimaryIdAttribute`
+     * as the sole primary key when present among the sampled columns.
+     */
+    public override async DiscoverFieldsViaFetch(
+        companyIntegration: MJCompanyIntegrationEntity,
+        objectName: string,
+        contextUser: UserInfo,
+        opts?: { TimeBudgetMs?: number; BatchSize?: number; MaxRecords?: number; OnFallback?: (err: unknown) => void }
+    ): Promise<ExternalFieldSchema[]> {
+        const fields = await super.DiscoverFieldsViaFetch(companyIntegration, objectName, contextUser, opts);
+        if (fields.length === 0) return fields;
+        try {
+            const auth = await this.Authenticate(companyIntegration, contextUser);
+            const logicalName = this.ResolveLogicalName(companyIntegration, objectName);
+            const primaryId = await this.ResolvePrimaryIdAttribute(auth, logicalName);
+            if (!primaryId) return fields;
+            const target = primaryId.toLowerCase();
+            if (!fields.some(f => f.Name.toLowerCase() === target)) return fields;
+            return fields.map(f => {
+                const isPk = f.Name.toLowerCase() === target;
+                return {
+                    ...f,
+                    IsPrimaryKey: isPk,
+                    IsUniqueKey: isPk ? true : f.IsUniqueKey,
+                };
+            });
+        } catch {
+            return fields;
+        }
+    }
+
     // ── FetchChanges (change-tracking delta override) ────────────────
 
     /**
@@ -386,10 +433,29 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     public override async FetchChanges(ctx: FetchContext): Promise<FetchBatchResult> {
         this.lastIntegrationID = ctx.CompanyIntegration.IntegrationID;
         const obj = this.GetCachedObject(ctx.CompanyIntegration.IntegrationID, ctx.ObjectName);
-        if (obj.SupportsIncrementalSync && this.ObjectUsesChangeTracking(obj) && ctx.WatermarkValue) {
-            return this.FetchChangesViaDelta(ctx, obj);
-        }
-        return super.FetchChanges(ctx);
+        const requestedBatch = typeof ctx.BatchSize === 'number' && Number.isFinite(ctx.BatchSize) && ctx.BatchSize > 0
+            ? Math.floor(ctx.BatchSize)
+            : null;
+        const useDelta = this.ObjectUsesChangeTracking(obj) && Boolean(ctx.WatermarkValue);
+        const watermarkIso = !useDelta && this.ObjectHasModifiedOn(obj)
+            ? this.ParseWatermarkTimestamp(ctx.WatermarkValue)
+            : null;
+
+        return this.fetchScope.run(
+            { batchSize: requestedBatch, watermarkIso, skipWatermarkFilter: Boolean(ctx.CurrentCursor) },
+            async () => {
+            if (useDelta) {
+                return this.FetchChangesViaDelta(ctx, obj);
+            }
+            const result = await super.FetchChanges(ctx);
+            if (watermarkIso && !result.NewWatermarkValue && result.Records.length > 0) {
+                const maxModifiedOn = this.MaxModifiedOnTimestamp(result.Records);
+                if (maxModifiedOn) {
+                    return { ...result, NewWatermarkValue: maxModifiedOn };
+                }
+            }
+            return result;
+        });
     }
 
     // ── TransformRecord — strip OData annotations (auditable removal) ──
@@ -502,17 +568,27 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         return token.AccessToken;
     }
 
-    /** Standard OData/Dataverse headers — bearer token + JSON + OData version + return-representation. */
+    /** Standard OData/Dataverse headers — bearer token, JSON, OData version, page size, and return-representation. */
     protected BuildHeaders(auth: RESTAuthContext): Record<string, string> {
         const token = auth.Token ?? '';
+        const scope = this.fetchScope.getStore();
+        const preferParts: string[] = [];
+        if (scope !== undefined) {
+            const configMax = (auth as DynamicsAuthContext).Config?.MaxPageSize ?? DEFAULT_ODATA_PAGE_SIZE;
+            const effectiveMax = Math.max(1, Math.min(configMax, MAX_ODATA_PAGE_SIZE));
+            const pageSize = scope.batchSize === null
+                ? effectiveMax
+                : Math.max(1, Math.min(scope.batchSize, effectiveMax));
+            preferParts.push(`odata.maxpagesize=${pageSize}`);
+        }
+        preferParts.push('return=representation');
         return {
             'Authorization': `Bearer ${token}`,
             'Accept': 'application/json',
             'Content-Type': 'application/json; charset=utf-8',
             'OData-MaxVersion': '4.0',
             'OData-Version': '4.0',
-            // Ask Dataverse to return the created/updated record so create can read OData-EntityId / body.
-            'Prefer': 'return=representation',
+            'Prefer': preferParts.join(','),
         };
     }
 
@@ -605,9 +681,9 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Honors the OData `@odata.nextLink` cursor (used verbatim) and otherwise injects the page-size
-     * request as a `$top`-free first page — Dataverse caps page size via the `Prefer: odata.maxpagesize`
-     * header (added in {@link MakeFirstPageHeaders}), NOT a query param, and does NOT support `$skip`.
+     * Follows `@odata.nextLink` cursors verbatim. Page size is controlled via
+     * `Prefer: odata.maxpagesize` in {@link BuildHeaders}, and `modifiedon` incremental filtering
+     * is applied in {@link AppendDefaultQueryParams} on non-cursor pages.
      */
     protected override BuildPaginatedURL(
         basePath: string,
@@ -617,9 +693,99 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         cursor?: string,
         _effectivePageSize?: number
     ): string {
-        // A cursor is the full nextLink continuation URL — issue it exactly as Dataverse returned it.
-        if (cursor && cursor.length > 0) return cursor;
+        const scope = this.fetchScope.getStore();
+        if (cursor && cursor.length > 0) {
+            if (scope) scope.skipWatermarkFilter = true;
+            return cursor;
+        }
+        if (scope) scope.skipWatermarkFilter = false;
         return basePath;
+    }
+
+    /**
+     * Applies metadata default query params and, on non-cursor pages of a `modifiedon` incremental
+     * sync, appends `$filter=modifiedon ge <watermark>` and `$orderby=modifiedon asc`.
+     */
+    protected override AppendDefaultQueryParams(url: string, obj: MJIntegrationObjectEntity): string {
+        const scope = this.fetchScope.getStore();
+        if (scope?.skipWatermarkFilter) return url;
+        let out = super.AppendDefaultQueryParams(url, obj);
+        if (scope?.watermarkIso && !/[?&]\$?(?:skip|delta)token=/i.test(out)) {
+            out = this.AppendModifiedOnFilter(out, scope.watermarkIso);
+        }
+        return out;
+    }
+
+    /** Whether the object's cached schema includes a `modifiedon` timestamp column. */
+    private ObjectHasModifiedOn(obj: MJIntegrationObjectEntity): boolean {
+        try {
+            return this.GetCachedFields(obj.ID).some(f => f.Name.toLowerCase() === 'modifiedon');
+        } catch {
+            return false;
+        }
+    }
+
+    /** Parses a timestamp watermark into a canonical OData UTC ISO-8601 string, or null if not a timestamp. */
+    private ParseWatermarkTimestamp(value: string | null | undefined): string | null {
+        if (typeof value !== 'string') return null;
+        const trimmed = value.trim();
+        if (trimmed.length === 0 || /^https?:\/\//i.test(trimmed)) return null;
+        const ms = Date.parse(trimmed);
+        if (!Number.isFinite(ms)) return null;
+        return new Date(ms).toISOString();
+    }
+
+    /** Appends OData `$filter=modifiedon ge <iso>` and `$orderby=modifiedon asc` onto a collection URL. */
+    private AppendModifiedOnFilter(basePath: string, watermarkIso: string): string {
+        const isAbsolute = /^https?:\/\//i.test(basePath);
+        const parsed = isAbsolute ? new URL(basePath) : new URL(basePath, 'https://placeholder.local');
+        const clause = `modifiedon ge ${watermarkIso}`;
+
+        let existingFilterKey: string | null = null;
+        let hasOrderBy = false;
+        for (const key of parsed.searchParams.keys()) {
+            const lower = key.toLowerCase();
+            if (lower === '$filter') existingFilterKey = key;
+            if (lower === '$orderby') hasOrderBy = true;
+        }
+
+        if (existingFilterKey) {
+            const existing = parsed.searchParams.get(existingFilterKey)?.trim();
+            parsed.searchParams.set(
+                existingFilterKey,
+                existing ? `(${existing}) and (${clause})` : clause
+            );
+        } else {
+            parsed.searchParams.set('$filter', clause);
+        }
+
+        if (!hasOrderBy) {
+            parsed.searchParams.set('$orderby', 'modifiedon asc');
+        }
+
+        const query = parsed.searchParams.toString().replace(/\+/g, '%20');
+        const originAndPath = isAbsolute ? `${parsed.origin}${parsed.pathname}` : parsed.pathname;
+        return query ? `${originAndPath}?${query}` : originAndPath;
+    }
+
+    /** Returns the highest valid `modifiedon` timestamp across fetched records in canonical UTC ISO format. */
+    private MaxModifiedOnTimestamp(records: ExternalRecord[]): string | undefined {
+        let maxMs = -Infinity;
+        for (const rec of records) {
+            const fields = rec.Fields;
+            if (!fields) continue;
+            let raw = fields['modifiedon'];
+            if (raw === undefined) {
+                const key = Object.keys(fields).find(k => k.toLowerCase() === 'modifiedon');
+                if (key) raw = fields[key];
+            }
+            if (typeof raw !== 'string') continue;
+            const ms = Date.parse(raw);
+            if (Number.isFinite(ms) && ms > maxMs) {
+                maxMs = ms;
+            }
+        }
+        return Number.isFinite(maxMs) ? new Date(maxMs).toISOString() : undefined;
     }
 
     // ─── Create-response ID extraction (OData-EntityId header) ───────
@@ -726,7 +892,8 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             ? ctx.WatermarkValue
             : this.buildDataverseURL(auth.BaseUrl, obj.APIPath);
 
-        const headers = { ...this.BuildHeaders(auth), Prefer: 'odata.track-changes,return=representation' };
+        const baseHeaders = this.BuildHeaders(auth);
+        const headers = { ...baseHeaders, Prefer: `odata.track-changes,${baseHeaders.Prefer}` };
         const response = await this.MakeHTTPRequest(auth, deltaUrl, 'GET', headers);
         if (response.Status < 200 || response.Status >= 300) {
             throw new Error(`Dataverse delta fetch failed for "${obj.Name}": HTTP ${response.Status} — ${this.previewBody(response.Body)}`);
@@ -792,10 +959,10 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
      * absolute and already versioned, and the connector's own describes are built from `ApiBaseUrl`.
      */
     private async RepairEntitySetURL(auth: DynamicsAuthContext, url: string): Promise<string> {
-        if (this.resolvingEntitySets) return url;              // the sweep's own requests
-        if (!url.startsWith(auth.BaseUrl)) return url;         // foreign absolute URL — never rewritten
+        if (!url.startsWith(auth.BaseUrl)) return url;
+        if (url.startsWith(`${auth.ApiBaseUrl}/`)) return url;
         const rest = url.slice(auth.BaseUrl.length);
-        if (rest.length <= 1 || rest.startsWith('/api/data/')) return url;   // already a Web API path
+        if (rest.length <= 1 || rest.startsWith('/api/data/')) return url;
         const parts = /^\/([^/()?#]+)(.*)$/.exec(rest);
         if (!parts) return url;
         const [, head, tail] = parts;
@@ -813,11 +980,8 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Resolves one name to its `EntitySetName`. Answers from cache when it can — entries seeded by an
-     * earlier describe are a hit, not a reason to skip the sweep — and otherwise sweeps
-     * EntityDefinitions ONCE per environment, merging into whatever was already cached. A name still
-     * missing after the sweep is a genuine miss and is not retried, so a bad path costs one sweep, not
-     * one per request. A frozen-catalog tenant never reaches this at all.
+     * Resolves one name to its `EntitySetName`, coalescing concurrent cold-start calls onto a
+     * single `EntityDefinitions` sweep per environment.
      */
     private async ResolveEntitySet(auth: DynamicsAuthContext, name: string): Promise<string | undefined> {
         const key = name.toLowerCase();
@@ -826,10 +990,22 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         if (hit) return hit;
         if (this.sweptEntitySets.has(auth.BaseUrl)) return undefined;
 
+        let inflight = this.entitySetSweepInFlight.get(auth.BaseUrl);
+        if (!inflight) {
+            inflight = this.SweepEntitySets(auth).finally(() => {
+                this.entitySetSweepInFlight.delete(auth.BaseUrl);
+            });
+            this.entitySetSweepInFlight.set(auth.BaseUrl, inflight);
+        }
+        await inflight;
+        return this.entitySetCache.get(auth.BaseUrl)?.get(key);
+    }
+
+    /** Sweeps all EntityDefinitions once for an environment and caches entity sets and primary IDs. */
+    private async SweepEntitySets(auth: DynamicsAuthContext): Promise<void> {
         const found: DataverseEntityMetadata[] = [];
-        this.resolvingEntitySets = true;
-        try {
-            let url: string | undefined = `${auth.ApiBaseUrl}/EntityDefinitions?$select=LogicalName,EntitySetName`;
+        await this.fetchScope.run(undefined, async () => {
+            let url: string | undefined = `${auth.ApiBaseUrl}/EntityDefinitions?$select=LogicalName,EntitySetName,PrimaryIdAttribute`;
             while (url) {
                 const response = await this.MakeHTTPRequest(auth, url, 'GET', this.BuildHeaders(auth));
                 if (response.Status < 200 || response.Status >= 300) {
@@ -842,12 +1018,9 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
                 for (const e of body.value ?? []) found.push(e);
                 url = typeof body['@odata.nextLink'] === 'string' ? body['@odata.nextLink'] : undefined;
             }
-        } finally {
-            this.resolvingEntitySets = false;
-        }
+        });
         this.CacheEntitySets(auth, found);
         this.sweptEntitySets.add(auth.BaseUrl);
-        return this.entitySetCache.get(auth.BaseUrl)?.get(key);
     }
 
     /**
@@ -861,11 +1034,30 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         map.set(set.toLowerCase(), set);
     }
 
-    /** Folds describe results already in hand into the cache, so a repair after discovery is free. */
+    /** Resolves one table's authoritative Dataverse PrimaryIdAttribute from cache or one sweep. */
+    private async ResolvePrimaryIdAttribute(auth: DynamicsAuthContext, name: string): Promise<string | undefined> {
+        const key = name.toLowerCase();
+        const cached = this.primaryIdCache.get(auth.BaseUrl)?.get(key);
+        if (cached) return cached;
+        if (this.sweptEntitySets.has(auth.BaseUrl)) return undefined;
+        await this.ResolveEntitySet(auth, name);
+        return this.primaryIdCache.get(auth.BaseUrl)?.get(key);
+    }
+
+    /** Folds describe results already in hand into the entity-set and primary-id caches. */
     private CacheEntitySets(auth: DynamicsAuthContext, entities: DataverseEntityMetadata[]): void {
-        const map = this.entitySetCache.get(auth.BaseUrl) ?? new Map<string, string>();
-        for (const e of entities) this.RememberEntitySet(map, e);
-        this.entitySetCache.set(auth.BaseUrl, map);
+        const setMap = this.entitySetCache.get(auth.BaseUrl) ?? new Map<string, string>();
+        const pkMap = this.primaryIdCache.get(auth.BaseUrl) ?? new Map<string, string>();
+        for (const e of entities) {
+            this.RememberEntitySet(setMap, e);
+            const pk = e.PrimaryIdAttribute;
+            if (typeof pk === 'string' && pk.length > 0) {
+                if (typeof e.LogicalName === 'string' && e.LogicalName.length > 0) pkMap.set(e.LogicalName.toLowerCase(), pk);
+                if (typeof e.EntitySetName === 'string' && e.EntitySetName.length > 0) pkMap.set(e.EntitySetName.toLowerCase(), pk);
+            }
+        }
+        this.entitySetCache.set(auth.BaseUrl, setMap);
+        this.primaryIdCache.set(auth.BaseUrl, pkMap);
     }
 
     // ─── EntityDefinitions describe helpers ──────────────────────────
@@ -1046,7 +1238,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             MaxRetries: getNum('maxretries') ?? DEFAULT_MAX_RETRIES,
             RequestTimeoutMs: getNum('requesttimeoutms') ?? DEFAULT_REQUEST_TIMEOUT_MS,
             MinRequestIntervalMs: getNum('minrequestintervalms') ?? 0,
-            MaxPageSize: Math.min(getNum('maxpagesize') ?? MAX_ODATA_PAGE_SIZE, MAX_ODATA_PAGE_SIZE),
+            MaxPageSize: Math.min(Math.max(1, getNum('maxpagesize') ?? DEFAULT_ODATA_PAGE_SIZE), MAX_ODATA_PAGE_SIZE),
         };
     }
 

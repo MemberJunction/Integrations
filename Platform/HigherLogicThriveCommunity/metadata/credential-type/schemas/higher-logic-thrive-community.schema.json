@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Higher Logic Thrive Community",
+  "description": "Higher Logic Thrive Community API v2.0 credentials. Use IAMHeaders (HLIAMKey + HLPassword) for server-to-server integration keys, BearerToken for pre-issued OIDC access tokens, or Login for user-scoped Authentication/Login.",
+  "properties": {
+    "AuthMode": {
+      "type": "string",
+      "title": "Authentication Mode",
+      "description": "Use IAMHeaders (default) for IAM Key + IAM Password sent directly as HLIAMKey/HLPassword headers, BearerToken for a pre-issued OIDC token, or Login for Authentication/Login.",
+      "enum": ["IAMHeaders", "BearerToken", "Login"],
+      "default": "IAMHeaders",
+      "isSecret": false,
+      "order": 0
+    },
+    "BaseURL": {
+      "type": "string",
+      "title": "Community Endpoint URL (Optional)",
+      "description": "Custom community domain (e.g., https://communities.yourorg.org — automatically normalized to /higherlogic/external/api) or full API URL. Leave blank to use the regional host.",
+      "isSecret": false,
+      "order": 1
+    },
+    "Region": {
+      "type": "string",
+      "title": "Region",
+      "description": "Fixed regional host when BaseURL is blank (US: api.connectedcommunity.org, Canada: api.onlinecommunity.ca).",
+      "enum": ["US", "Canada"],
+      "default": "US",
+      "isSecret": false,
+      "order": 2
+    },
+    "IAMKey": {
+      "type": "string",
+      "title": "IAM Key (HLIAMKey)",
+      "description": "Higher Logic tenant IAM Key GUID sent in the HLIAMKey header.",
+      "isSecret": false,
+      "order": 3
+    },
+    "IAMPassword": {
+      "type": "string",
+      "title": "IAM Password (HLPassword)",
+      "description": "Higher Logic IAM Password sent in the HLPassword header (IAMHeaders mode).",
+      "isSecret": true,
+      "order": 4
+    },
+    "Token": {
+      "type": "string",
+      "title": "Bearer Token (BearerToken Mode)",
+      "description": "Pre-issued OIDC / API access token (skips HLIAMKey/HLPassword headers).",
+      "isSecret": true,
+      "order": 5
+    },
+    "LoginUsername": {
+      "type": "string",
+      "title": "Login Username (Login Mode)",
+      "description": "Higher Logic user account username for POST /v2.0/Authentication/Login.",
+      "isSecret": false,
+      "order": 6
+    },
+    "LoginPassword": {
+      "type": "string",
+      "title": "Login Password (Login Mode)",
+      "description": "Higher Logic user account password for POST /v2.0/Authentication/Login.",
+      "isSecret": true,
+      "order": 7
+    }
+  },
+  "anyOf": [
+    { "required": ["IAMKey", "IAMPassword"] },
+    { "required": ["Token"] },
+    { "required": ["LoginUsername", "LoginPassword"] }
+  ]
+}

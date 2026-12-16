@@ -249,8 +249,6 @@
     "Marketing/Reply::ScheduleTiming",
     "Marketing/Reply::Setting",
     "Marketing/Reply::WebhookEvent",
-    "Platform/HigherLogicThriveCommunity::IdeaVoters",
-    "Platform/HigherLogicThriveCommunity::RegistrantClasses",
     "Platform/Hivebrite::Admin_V2_EngagementScoring_RankEntity",
     "Platform/Hivebrite::Admin_V2_EngagementScoring_RankingEntity",
     "Platform/Hivebrite::Admin_V3_AuditLog_IndexEntity",

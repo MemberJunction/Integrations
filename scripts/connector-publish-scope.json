@@ -23,6 +23,7 @@
     "Events/OpenWater",
     "Events/PheedLoop",
     "Events/Spektrix",
+    "Finance/Adaptive",
     "Finance/BillCom",
     "Finance/BusinessCentral",
     "Finance/NetSuite",
