@@ -308,3 +308,161 @@ describe('DynamicsDataverseConnector — Prefer odata.maxpagesize header', () =>
         expect(calls[0]?.headers.Prefer).toContain('return=representation');
     });
 });
+
+describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
+    it('appends $filter=modifiedon ge and $orderby=modifiedon asc when WatermarkValue is set and advances NewWatermarkValue', async () => {
+        const connector = new DynamicsDataverseConnector();
+        const calls: HeaderCall[] = [];
+        const obj = {
+            ID: 'obj-1',
+            Name: 'account',
+            APIPath: '/account',
+            ResponseDataKey: 'value',
+            SupportsPagination: true,
+            PaginationType: 'Cursor',
+            DefaultPageSize: null,
+            SupportsIncrementalSync: true,
+            Configuration: null,
+        };
+
+        (connector as unknown as Record<string, unknown>).GetCachedObject = () => obj;
+        (connector as unknown as Record<string, unknown>).GetCachedFields = () => [
+            { Name: 'accountid', IsPrimaryKey: true },
+            { Name: 'modifiedon', IsPrimaryKey: false },
+        ];
+        (connector as unknown as Record<string, unknown>).Authenticate = async () => ({
+            Token: 'token',
+            Config: { EnvironmentUrl: ENV, MaxRetries: 0 },
+            BaseUrl: ENV,
+            ApiBaseUrl: `${ENV}/api/data/v9.2`,
+        });
+        (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (
+            url: string,
+            method: string,
+            headers: Record<string, string>
+        ) => {
+            calls.push({ url, method, headers });
+            if (url.includes('/EntityDefinitions')) {
+                return { Status: 200, Headers: {}, Body: { value: DEFS } };
+            }
+            return {
+                Status: 200,
+                Headers: {},
+                Body: {
+                    value: [
+                        { accountid: 'a-1', modifiedon: '2026-12-15T20:00:00Z' },
+                        { accountid: 'a-2', modifiedon: '2026-12-15T20:05:30Z' },
+                    ],
+                },
+            };
+        };
+
+        const result = await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 200,
+            WatermarkValue: '2026-12-15T19:58:13.000Z',
+            ContextUser: {} as never,
+        });
+
+        const dataCall = calls.find(c => c.url.includes('/api/data/v9.2/accounts'));
+        expect(dataCall).toBeDefined();
+        const parsed = new URL(dataCall!.url);
+        expect(parsed.searchParams.get('$filter')).toBe('modifiedon ge 2026-12-15T19:58:13.000Z');
+        expect(parsed.searchParams.get('$orderby')).toBe('modifiedon asc');
+        expect(result.NewWatermarkValue).toBe('2026-12-15T20:05:30.000Z');
+
+        // Continuation cursor (@odata.nextLink) must be followed verbatim without duplicating $filter
+        const nextLink = `${ENV}/api/data/v9.2/accounts?$skiptoken=page2`;
+        calls.length = 0;
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 200,
+            WatermarkValue: '2026-12-15T19:58:13.000Z',
+            CurrentCursor: nextLink,
+            ContextUser: {} as never,
+        });
+        expect(calls[0]?.url).toBe(nextLink);
+    });
+
+    it('combines modifiedon watermark filter with an existing $filter query param on APIPath', async () => {
+        const connector = new DynamicsDataverseConnector();
+        const calls: HeaderCall[] = [];
+        const obj = {
+            ID: 'obj-1',
+            Name: 'account',
+            APIPath: '/api/data/v9.2/accounts?$filter=statecode eq 0',
+            ResponseDataKey: 'value',
+            PaginationType: 'Cursor',
+            DefaultPageSize: null,
+            SupportsIncrementalSync: true,
+            Configuration: null,
+        };
+
+        (connector as unknown as Record<string, unknown>).GetCachedObject = () => obj;
+        (connector as unknown as Record<string, unknown>).GetCachedFields = () => [
+            { Name: 'accountid', IsPrimaryKey: true },
+            { Name: 'modifiedon', IsPrimaryKey: false },
+        ];
+        (connector as unknown as Record<string, unknown>).Authenticate = async () => ({
+            Token: 'token',
+            Config: { EnvironmentUrl: ENV, MaxRetries: 0 },
+            BaseUrl: ENV,
+            ApiBaseUrl: `${ENV}/api/data/v9.2`,
+        });
+        (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (
+            url: string,
+            method: string,
+            headers: Record<string, string>
+        ) => {
+            calls.push({ url, method, headers });
+            return { Status: 200, Headers: {}, Body: { value: [] } };
+        };
+
+        await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'account',
+            BatchSize: 200,
+            WatermarkValue: '2026-12-15T19:58:13Z',
+            ContextUser: {} as never,
+        });
+
+        const parsed = new URL(calls[0]!.url);
+        expect(parsed.searchParams.get('$filter')).toBe('(statecode eq 0) and (modifiedon ge 2026-12-15T19:58:13.000Z)');
+        expect(parsed.searchParams.get('$orderby')).toBe('modifiedon asc');
+    });
+
+    it('returns null from StableOrderingKey when an object supports modifiedon incremental sync so the engine preserves watermarks', () => {
+        const connector = new DynamicsDataverseConnector();
+        const objects: Record<string, { ID: string; Name: string; SupportsIncrementalSync: boolean; Configuration: string }> = {
+            account: {
+                ID: 'obj-account',
+                Name: 'account',
+                SupportsIncrementalSync: true,
+                Configuration: JSON.stringify({ primaryIdAttribute: 'accountid' }),
+            },
+            intersect_rel: {
+                ID: 'obj-intersect',
+                Name: 'intersect_rel',
+                SupportsIncrementalSync: true,
+                Configuration: JSON.stringify({ primaryIdAttribute: 'intersect_relid' }),
+            },
+        };
+        const fieldsByObj: Record<string, Array<{ Name: string; IsPrimaryKey: boolean }>> = {
+            'obj-account': [
+                { Name: 'accountid', IsPrimaryKey: true },
+                { Name: 'modifiedon', IsPrimaryKey: false },
+            ],
+            'obj-intersect': [
+                { Name: 'intersect_relid', IsPrimaryKey: true },
+            ],
+        };
+
+        (connector as unknown as Record<string, unknown>).tryGetCachedObject = (name: string) => objects[name] ?? null;
+        (connector as unknown as Record<string, unknown>).GetCachedFields = (id: string) => fieldsByObj[id] ?? [];
+
+        expect(connector.StableOrderingKey('account')).toBeNull();
+        expect(connector.StableOrderingKey('intersect_rel')).toBe('intersect_relid');
+    });
+});
