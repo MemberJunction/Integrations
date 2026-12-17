@@ -7216,7 +7216,7 @@
               "parentObjectIDFieldName": "newsletter_id",
               "parentKeyInjectionRequired": {
                 "parentObject": "Contact",
-                "parentKeyField": "person_id",
+                "parentKeyField": "contact_id",
                 "nesting": [
                   "topics"
                 ],
@@ -7225,7 +7225,7 @@
                   "effective_date"
                 ]
               },
-              "buildNote": "One row per newsletter, contact and topic, flattened from each subscriber's stored topic cloud (results[].topics). The cloud's person_id is the rasa.io contact id (the same id as Contact.id and Newsletter Contact.id; verified on a production install, 2026-11-21), stored here as contact_id. rasa.io rebuilds the clouds weekly and sends only the latest build (effective_date); a subscriber with no clicks has an empty cloud and no rows. Page size is modest because each record is a whole cloud."
+              "buildNote": "One row per newsletter, contact and topic, flattened from each subscriber's stored topic cloud (results[].topics). The cloud's contact_id is the rasa.io contact id (the same id as Contact.id and Newsletter Contact.id). rasa.io sent it as person_id until December 2026; the connector reads either name. rasa.io rebuilds the clouds weekly and sends only the latest build (effective_date); a subscriber with no clicks has an empty cloud and no rows. Page size is modest because each record is a whole cloud."
             }
           },
           "relatedEntities": {
@@ -7263,7 +7263,7 @@
                 "fields": {
                   "Name": "contact_id",
                   "DisplayName": "Contact Id",
-                  "Description": "The rasa.io contact this topic belongs to (Contact.id, the same id as Newsletter Contact.id). rasa.io sends it as the cloud's person_id. Join to Contact or Newsletter Contact on this id for the email.",
+                  "Description": "The rasa.io contact this topic belongs to (Contact.id, the same id as Newsletter Contact.id). rasa.io sends it as the cloud's contact_id (person_id before December 2026). Join to Contact or Newsletter Contact on this id for the email.",
                   "Type": "string",
                   "IsRequired": true,
                   "IsReadOnly": true,
@@ -7493,7 +7493,7 @@
               "parentObjectIDFieldName": "newsletter_id",
               "parentKeyInjectionRequired": {
                 "parentObject": "Contact",
-                "parentKeyField": "person_id",
+                "parentKeyField": "contact_id",
                 "nesting": [
                   "categories"
                 ],
@@ -7502,7 +7502,7 @@
                   "effective_date"
                 ]
               },
-              "buildNote": "One row per newsletter, contact and category, flattened from each subscriber's stored topic cloud (results[].categories). The cloud's person_id is the rasa.io contact id (the same id as Contact.id and Newsletter Contact.id; verified on a production install, 2026-11-21), stored here as contact_id. rasa.io rebuilds the clouds weekly and sends only the latest build (effective_date); a subscriber with no clicks has an empty cloud and no rows. Page size is modest because each record is a whole cloud."
+              "buildNote": "One row per newsletter, contact and category, flattened from each subscriber's stored topic cloud (results[].categories). The cloud's contact_id is the rasa.io contact id (the same id as Contact.id and Newsletter Contact.id). rasa.io sent it as person_id until December 2026; the connector reads either name. rasa.io rebuilds the clouds weekly and sends only the latest build (effective_date); a subscriber with no clicks has an empty cloud and no rows. Page size is modest because each record is a whole cloud."
             }
           },
           "relatedEntities": {
@@ -7540,7 +7540,7 @@
                 "fields": {
                   "Name": "contact_id",
                   "DisplayName": "Contact Id",
-                  "Description": "The rasa.io contact this category belongs to (Contact.id, the same id as Newsletter Contact.id). rasa.io sends it as the cloud's person_id. Join to Contact or Newsletter Contact on this id for the email.",
+                  "Description": "The rasa.io contact this category belongs to (Contact.id, the same id as Newsletter Contact.id). rasa.io sends it as the cloud's contact_id (person_id before December 2026). Join to Contact or Newsletter Contact on this id for the email.",
                   "Type": "string",
                   "IsRequired": true,
                   "IsReadOnly": true,
