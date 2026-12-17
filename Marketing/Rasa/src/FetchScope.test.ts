@@ -177,6 +177,12 @@ describe('nested collections carry their parent key', () => {
         expect(publishedFor(older).NormalizeResponse(body, null)).toEqual([{ topic: 'Events', num_clicks: 1, effective_date: '2026-12-14', contact_id: 'c1' }]);
     });
 
+    it("keeps a topic cloud's rows when the catalog names contact_id but the cloud still sends person_id", () => {
+        const topics = shippedObjects().find(o => o.Name === 'Newsletter Contact Topic')!;
+        const body = { metadata: { next_link: '' }, results: [{ person_id: 'c1', effective_date: '2026-11-16', topics: [{ topic: 'Events' }] }] };
+        expect(publishedFor(topics).NormalizeResponse(body, null)).toEqual([{ topic: 'Events', effective_date: '2026-11-16', contact_id: 'c1' }]);
+    });
+
     it('warns when no parent on the page has the key, instead of returning nothing silently', () => {
         const c = publishedFor(identifiers) as Internals & { unscopedState: { Warnings: Array<{ Code: string }> } };
         const keyless = { metadata: { next_link: '' }, results: [{ email: 'x@example.com', identifiers: [{ system: 'crm', identifier: '1' }] }] };

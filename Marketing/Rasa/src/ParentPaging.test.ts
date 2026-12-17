@@ -374,4 +374,54 @@ describe('nested collections page by their parents', () => {
 
         expect(batches.flatMap(b => b.Records.map(r => r.Fields.contact_id))).toEqual(['c0', 'c6']);
     });
+
+    // Newsletter List and Sequence Exclude List are nested but not paginated: the base reads them once.
+    function unpaged(name: string, path: string, nesting: string, childKey: string): FakeObject {
+        return {
+            ...newsletterContact,
+            ID: `obj-${nesting}`,
+            Name: name,
+            APIPath: path,
+            ResponseDataKey: `results[].${nesting}`,
+            SupportsPagination: false,
+            Configuration: JSON.stringify({
+                watermarkParam: null,
+                parentKeyInjectionRequired: { parentObject: 'Parent', parentKeyField: 'id', nesting: [nesting], childKeyField: childKey },
+            }),
+        };
+    }
+
+    it('reads a nested object without pagination once, though the response carries a next_link', async () => {
+        const lists = unpaged('Newsletter List', '/v2/messaging/newsletter', 'lists', 'newsletter_id');
+        const newsletters = ['n1', 'n2', 'n3'].map(id => ({ id, lists: [{ list_id: `${id}-a` }, { list_id: `${id}-b` }] }));
+        const server = parentServer(/^\/v2\/messaging\/newsletter$/, newsletters);
+        const batches = await drain(connectorFor(lists, server, []), lists, { batchSize: 200 });
+
+        expect(server.requests).toHaveLength(1);
+        expect(batches).toHaveLength(1);
+        expect(batches[0].HasMore).toBe(false);
+        expect(batches[0].Records.map(r => r.Fields.list_id)).toEqual(['n1-a', 'n1-b', 'n2-a', 'n2-b', 'n3-a', 'n3-b']);
+    });
+
+    it('ends a nested object without pagination after one read even when every parent is empty', async () => {
+        const excludes = unpaged('Sequence Exclude List', '/v2/messaging/sequence', 'exclude_lists', 'sequence_id');
+        const server = parentServer(/^\/v2\/messaging\/sequence$/, [{ id: 's1', exclude_lists: [] }, { id: 's2', exclude_lists: [] }]);
+        const batches = await drain(connectorFor(excludes, server, []), excludes, { batchSize: 200 });
+
+        expect(server.requests).toHaveLength(1);
+        expect(batches.map(b => [b.Records.length, b.HasMore])).toEqual([[0, false]]);
+    });
+
+    it('raises NESTED_PARENT_KEY_MISSING once per sync, not once per page', async () => {
+        const keyless = Array.from({ length: 9 }, () => ({ effective_date: '2026-12-14', categories: [{ topic: 'Policy' }] }));
+        const server = parentServer(/^\/v2\/insights\/newsletter\/n1\/topics$/, keyless);
+        const connector = connectorFor(categories, server, ['n1']);
+        const codes = async () => (await drain(connector, categories, { batchSize: 200 }) as Array<Batch & { Warnings?: Array<{ Code: string }> }>)
+            .flatMap(b => (b.Warnings ?? []).map(w => w.Code))
+            .filter(c => c === 'NESTED_PARENT_KEY_MISSING');
+
+        expect(await codes()).toHaveLength(1);
+        // The next sync pass raises it again.
+        expect(await codes()).toHaveLength(1);
+    });
 });
