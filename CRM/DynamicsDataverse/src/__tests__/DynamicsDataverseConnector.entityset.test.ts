@@ -523,4 +523,91 @@ describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
         expect(parsed.searchParams.get('$orderby')).toBe('modifiedon asc');
         expect(result.NewWatermarkValue).toBe('2026-12-16T01:00:00.000Z');
     });
+
+    it('orders initial backfill by modifiedon asc and emits NewWatermarkValue across initial and cursor pages', async () => {
+        const connector = new DynamicsDataverseConnector();
+        const calls: HeaderCall[] = [];
+        const obj = {
+            ID: 'obj-backfill',
+            Name: 'custom_order',
+            APIPath: '/api/data/v9.2/custom_orders',
+            ResponseDataKey: 'value',
+            SupportsPagination: true,
+            PaginationType: 'Cursor',
+            DefaultPageSize: null,
+            SupportsIncrementalSync: false,
+            Configuration: JSON.stringify({ primaryIdAttribute: 'custom_orderid' }),
+        };
+
+        (connector as unknown as Record<string, unknown>).GetCachedObject = () => obj;
+        (connector as unknown as Record<string, unknown>).GetCachedFields = () => [
+            { Name: 'custom_orderid', IsPrimaryKey: true },
+            { Name: 'modifiedon', IsPrimaryKey: false },
+        ];
+        (connector as unknown as Record<string, unknown>).Authenticate = async () => ({
+            Token: 'token',
+            Config: { EnvironmentUrl: ENV, MaxRetries: 0 },
+            BaseUrl: ENV,
+            ApiBaseUrl: `${ENV}/api/data/v9.2`,
+        });
+
+        const nextLink = `${ENV}/api/data/v9.2/custom_orders?$orderby=modifiedon%20asc&$skiptoken=page2`;
+        let callNum = 0;
+        (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (
+            url: string,
+            method: string,
+            headers: Record<string, string>
+        ) => {
+            calls.push({ url, method, headers });
+            callNum++;
+            if (callNum === 1) {
+                return {
+                    Status: 200,
+                    Headers: {},
+                    Body: {
+                        value: [
+                            { custom_orderid: 'r-1', modifiedon: '2024-06-15T10:00:00Z' },
+                            { custom_orderid: 'r-2', modifiedon: '2024-06-15T12:30:00Z' },
+                        ],
+                        '@odata.nextLink': nextLink,
+                    },
+                };
+            }
+            return {
+                Status: 200,
+                Headers: {},
+                Body: {
+                    value: [
+                        { custom_orderid: 'r-3', modifiedon: '2025-01-10T08:45:00Z' },
+                    ],
+                },
+            };
+        };
+
+        const page1 = await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'custom_order',
+            BatchSize: 2,
+            ContextUser: {} as never,
+        });
+
+        const parsed1 = new URL(calls[0]!.url);
+        expect(parsed1.searchParams.get('$filter')).toBeNull();
+        expect(parsed1.searchParams.get('$orderby')).toBe('modifiedon asc');
+        expect(page1.NewWatermarkValue).toBe('2024-06-15T12:30:00.000Z');
+        expect(page1.HasMore).toBe(true);
+        expect(page1.NextCursor).toBe(nextLink);
+
+        const page2 = await connector.FetchChanges({
+            CompanyIntegration: { IntegrationID: 'int-1' } as never,
+            ObjectName: 'custom_order',
+            BatchSize: 2,
+            CurrentCursor: nextLink,
+            ContextUser: {} as never,
+        });
+
+        expect(calls[1]!.url).toBe(nextLink);
+        expect(page2.NewWatermarkValue).toBe('2025-01-10T08:45:00.000Z');
+        expect(page2.HasMore).toBe(false);
+    });
 });

@@ -229,6 +229,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     private readonly fetchScope = new AsyncLocalStorage<{
         batchSize: number | null;
         watermarkIso: string | null;
+        orderByModifiedOn: boolean;
         skipWatermarkFilter: boolean;
     } | undefined>();
 
@@ -437,18 +438,24 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             ? Math.floor(ctx.BatchSize)
             : null;
         const useDelta = this.ObjectUsesChangeTracking(obj) && Boolean(ctx.WatermarkValue);
-        const watermarkIso = !useDelta && this.ObjectHasModifiedOn(obj)
+        const hasModifiedOn = !useDelta && this.ObjectHasModifiedOn(obj);
+        const watermarkIso = hasModifiedOn
             ? this.ParseWatermarkTimestamp(ctx.WatermarkValue)
             : null;
 
         return this.fetchScope.run(
-            { batchSize: requestedBatch, watermarkIso, skipWatermarkFilter: Boolean(ctx.CurrentCursor) },
+            {
+                batchSize: requestedBatch,
+                watermarkIso,
+                orderByModifiedOn: hasModifiedOn,
+                skipWatermarkFilter: Boolean(ctx.CurrentCursor),
+            },
             async () => {
             if (useDelta) {
                 return this.FetchChangesViaDelta(ctx, obj);
             }
             const result = await super.FetchChanges(ctx);
-            if (watermarkIso && !result.NewWatermarkValue && result.Records.length > 0) {
+            if (hasModifiedOn && !result.NewWatermarkValue && result.Records.length > 0) {
                 const maxModifiedOn = this.MaxModifiedOnTimestamp(result.Records);
                 if (maxModifiedOn) {
                     return { ...result, NewWatermarkValue: maxModifiedOn };
@@ -703,15 +710,16 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Applies metadata default query params and, on non-cursor pages of a `modifiedon` incremental
-     * sync, appends `$filter=modifiedon ge <watermark>` and `$orderby=modifiedon asc`.
+     * Applies metadata default query params and, on non-cursor pages of a `modifiedon`-capable
+     * sync, appends `$orderby=modifiedon asc` (plus `$filter=modifiedon ge <watermark>` when a
+     * watermark is present).
      */
     protected override AppendDefaultQueryParams(url: string, obj: MJIntegrationObjectEntity): string {
         const scope = this.fetchScope.getStore();
         if (scope?.skipWatermarkFilter) return url;
         let out = super.AppendDefaultQueryParams(url, obj);
-        if (scope?.watermarkIso && !/[?&]\$?(?:skip|delta)token=/i.test(out)) {
-            out = this.AppendModifiedOnFilter(out, scope.watermarkIso);
+        if ((scope?.watermarkIso || scope?.orderByModifiedOn) && !/[?&]\$?(?:skip|delta)token=/i.test(out)) {
+            out = this.AppendModifiedOnQuery(out, scope.watermarkIso ?? null);
         }
         return out;
     }
@@ -735,11 +743,10 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
         return new Date(ms).toISOString();
     }
 
-    /** Appends OData `$filter=modifiedon ge <iso>` and `$orderby=modifiedon asc` onto a collection URL. */
-    private AppendModifiedOnFilter(basePath: string, watermarkIso: string): string {
+    /** Appends OData `$orderby=modifiedon asc` and, when a watermark is present, `$filter=modifiedon ge <iso>`. */
+    private AppendModifiedOnQuery(basePath: string, watermarkIso: string | null): string {
         const isAbsolute = /^https?:\/\//i.test(basePath);
         const parsed = isAbsolute ? new URL(basePath) : new URL(basePath, 'https://placeholder.local');
-        const clause = `modifiedon ge ${watermarkIso}`;
 
         let existingFilterKey: string | null = null;
         let hasOrderBy = false;
@@ -749,14 +756,17 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             if (lower === '$orderby') hasOrderBy = true;
         }
 
-        if (existingFilterKey) {
-            const existing = parsed.searchParams.get(existingFilterKey)?.trim();
-            parsed.searchParams.set(
-                existingFilterKey,
-                existing ? `(${existing}) and (${clause})` : clause
-            );
-        } else {
-            parsed.searchParams.set('$filter', clause);
+        if (watermarkIso) {
+            const clause = `modifiedon ge ${watermarkIso}`;
+            if (existingFilterKey) {
+                const existing = parsed.searchParams.get(existingFilterKey)?.trim();
+                parsed.searchParams.set(
+                    existingFilterKey,
+                    existing ? `(${existing}) and (${clause})` : clause
+                );
+            } else {
+                parsed.searchParams.set('$filter', clause);
+            }
         }
 
         if (!hasOrderBy) {
