@@ -13,6 +13,7 @@ import {
     type DefaultIntegrationConfig,
     type FetchContext,
     type FetchBatchResult,
+    type FetchWarning,
     type ExternalRecord,
     type CRUDResult,
     type CreateRecordContext,
@@ -97,26 +98,44 @@ const REQUEST_TIMEOUT_MS = 30000;
 const MIN_REQUEST_INTERVAL_MS = 100;
 
 /**
- * HubSpot CRM search API hard cap: the opaque `after` offset cannot page beyond 10,000 results
- * within a single query window. Incremental windows larger than this (and same-`hs_lastmodifieddate`
- * clusters bigger than 10k from bulk imports) must re-anchor by keyset to be fetched completely.
+ * How far behind "now" an incremental watermark must stay. HubSpot documents that a changed record
+ * "may take a few moments" to appear in search results, so an edit made just before a scan can be
+ * invisible to it. Re-reading this window on the next run costs nothing: unchanged rows are skipped.
  */
-const HUBSPOT_SEARCH_WINDOW_CAP = 10_000;
+const SEARCH_INDEX_LAG_MS = 60_000;
 
 /**
- * Within-scan resume state for the search-based incremental fetch (FetchChangesViaSearch).
- * Serialized into FetchBatchResult.NextCursor so the engine threads it back via
- * FetchContext.CurrentCursor on the next call.
- *
- * - `after` paginates WITHIN a single ≤10k HubSpot search window (the API's own opaque offset).
- * - `anchorDateMs` + `anchorId` re-anchor the NEXT window by a (dateField, hs_object_id) keyset
- *   once the 10k cap is hit, so a window larger than 10k — including a >10k cluster that all shares
- *   one modified-date — is paged completely instead of stalling on a watermark that cannot advance.
+ * How long one fetch may keep passing over archived pages that hold nothing new before it hands back
+ * an empty batch. Kept well under the engine's 30-second budget for a single fetch.
  */
-interface HubSpotSearchCursor {
-    after?: string;
-    anchorDateMs?: string;
-    anchorId?: string;
+const ARCHIVED_SCAN_BUDGET_MS = 10_000;
+
+/**
+ * Resume state of an incremental CRM scan, serialized into FetchBatchResult.NextCursor.
+ *
+ * The scan has two phases because HubSpot has two sources: search returns live records and never
+ * archived ones, and the list endpoint returns archived records when asked for them.
+ */
+interface HubSpotScanCursor {
+    Phase: 'live' | 'archived';
+    /** Live: the highest hs_object_id already read. Archived: the list endpoint's opaque `after`. */
+    Position?: string;
+    /** The watermark may not pass this (ISO): records changed later may not have been read. */
+    Ceiling?: string;
+    /** Latest modified date seen so far (ISO). Rows arrive in id order, so it can be on any page. */
+    Latest?: string;
+}
+
+/**
+ * A sync fetch that HubSpot refused. `code` is the engine's duck-typed signal that this account has no
+ * such object: one warning, no retry, watermark untouched. A host too old to know the code treats the
+ * error as an incomplete fetch, which is also safe.
+ */
+class HubSpotFetchError extends Error {
+    constructor(message: string, public readonly Status?: number, public readonly code?: 'OBJECT_UNAVAILABLE') {
+        super(message);
+        this.name = 'HubSpotFetchError';
+    }
 }
 
 /**
@@ -2115,6 +2134,78 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
+     * The one place a sync fetch path interprets an HTTP status: it returns only for a 2xx.
+     *
+     * A fetch that failed must never reach the engine as an empty or short result. The engine reads
+     * `HasMore: false` as "that is all of it", moves the watermark past the missing records and, on a
+     * full sync, archives or deletes every record it did not see (#543).
+     *
+     * 403 or 404 on the first request means this account has no such object (a missing scope or
+     * subscription tier), which is reported as unavailable instead of as a failure.
+     */
+    private AssertFetchSucceeded(response: RESTResponse, objectName: string, isFirstRequest: boolean): void {
+        if (response.Status >= 200 && response.Status < 300) return;
+
+        const body = response.Body as Record<string, unknown> | undefined;
+        const detail = `HTTP ${response.Status} — ${body?.['message'] ?? body?.['error'] ?? JSON.stringify(body)}`;
+        if (isFirstRequest && (response.Status === 403 || response.Status === 404)) {
+            throw this.ObjectUnavailable(objectName, detail, response.Status);
+        }
+        // The engine decides whether to retry from the message text ("timeout" is retryable), the same
+        // contract the 429 marker in MakeHTTPRequest relies on.
+        const retryHint = response.Status >= 500 || response.Status === 408 ? ' (HubSpot outage or timeout)' : '';
+        throw new HubSpotFetchError(`[HubSpot] Fetch for ${objectName} failed: ${detail}${retryHint}`, response.Status);
+    }
+
+    /** Builds the error that tells the engine this account cannot serve an object. */
+    private ObjectUnavailable(objectName: string, reason: string, status?: number): HubSpotFetchError {
+        return new HubSpotFetchError(`HubSpot cannot serve "${objectName}" for this account: ${reason}`, status, 'OBJECT_UNAVAILABLE');
+    }
+
+    /**
+     * Returns the `results` of a CRM list or search page. Both endpoints always send the array, so its
+     * absence means the body was not the page (MakeHTTPRequest yields `{}` for an unreadable one), and
+     * treating it as an empty page would end the scan early.
+     */
+    private RequireResults(response: RESTResponse, objectName: string): Record<string, unknown>[] {
+        const results = (response.Body as { results?: unknown } | undefined)?.results;
+        if (!Array.isArray(results)) {
+            throw new Error(`[HubSpot] Fetch for ${objectName} returned HTTP ${response.Status} without a results array`);
+        }
+        return results as Record<string, unknown>[];
+    }
+
+    /**
+     * Returns the records of a non-CRM page. These endpoints do not share one envelope, so a first page
+     * that holds no known collection is reported as a warning rather than refused. On a later page, or
+     * when the body could not be read at all (`{}`), it is an error, as in {@link RequireResults}.
+     */
+    private ReadNonCRMResults(
+        response: RESTResponse,
+        objectName: string,
+        isFirstRequest: boolean,
+        warnings: FetchWarning[]
+    ): Record<string, unknown>[] {
+        const body = (response.Body ?? {}) as Record<string, unknown>;
+        // SCIM uses 'Resources'; standard HubSpot endpoints use 'results', 'objects' or 'messages'.
+        const collection = body['Resources'] ?? body['results'] ?? body['objects'] ?? body['messages'];
+        if (Array.isArray(collection)) return collection as Record<string, unknown>[];
+
+        const keys = Object.keys(body);
+        if (keys.length === 0 || !isFirstRequest) {
+            throw new Error(`[HubSpot] Fetch for ${objectName} returned HTTP ${response.Status} without a record list (keys: ${keys.join(', ') || 'none'})`);
+        }
+        if (!warnings.some(w => w.Code === 'UNRECOGNIZED_RESPONSE' && w.Data?.['object'] === objectName)) {
+            warnings.push({
+                Code: 'UNRECOGNIZED_RESPONSE',
+                Message: `HubSpot answered for "${objectName}" but the response has no record list this connector knows, so 0 records were read from it.`,
+                Data: { object: objectName, keys },
+            });
+        }
+        return [];
+    }
+
+    /**
      * Resolves the v4 wire from/to object types for an association. Uses explicit fromType/toType
      * config when present; otherwise falls back to apiPath segment order. Both
      * CreateAssociation and DeleteAssociation share this so create and archive always agree.
@@ -2668,8 +2759,8 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * Overrides FetchChanges to support three fetch strategies:
      *
      * 1. **Association objects** → v4 per-object associations endpoint
-     * 2. **Incremental sync** (watermark set) → HubSpot search API with server-side
-     *    `hs_lastmodifieddate >= watermark` filter
+     * 2. **Incremental sync** (watermark set) → HubSpot search API with a server-side
+     *    modified-date filter, then the records archived (deleted) since the watermark
      * 3. **Full load** (no watermark / first sync) → standard list API via base class
      */
     public override async FetchChanges(ctx: FetchContext): Promise<FetchBatchResult> {
@@ -2686,9 +2777,8 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             return this.FetchNonCRMChanges(ctx, nonCrm);
         }
 
-        // CRM objects: use search-based incremental sync when a watermark exists
         if (ctx.WatermarkValue) {
-            return this.FetchChangesViaSearch(ctx);
+            return this.FetchIncrementalChanges(ctx, ctx.WatermarkValue);
         }
 
         // First sync (no watermark): use list API for full load.
@@ -2701,7 +2791,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     /**
      * Full-load path for CRM objects (first sync, no watermark).
      * Uses the CRM list endpoint with property expansion and FlattenHubSpotRecord so that
-     * ExternalID is correctly built from hs_object_id (mirroring FetchChangesViaSearch).
+     * ExternalID is correctly built from hs_object_id (mirroring FetchLiveChanges).
      * The base class FetchChanges cannot be used here because it reads raw[field] without
      * flattening, causing ExternalID="" for every record.
      */
@@ -2715,34 +2805,14 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const propertiesParam = this.BuildPropertiesParam(ctx.ObjectName, ctx.RequestedSourceFields);
         let url = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}?limit=${limit}${propertiesParam}`;
         if (ctx.CurrentCursor) {
-            url += `&after=${ctx.CurrentCursor}`;
+            url += `&after=${encodeURIComponent(ctx.CurrentCursor)}`;
         }
 
         const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-        if (response.Status !== 200) {
-            const body = response.Body as Record<string, unknown> | undefined;
-            const msg = body?.message ?? body?.error ?? JSON.stringify(body);
-            console.warn(`[HubSpot] CRM full-load failed for ${ctx.ObjectName}: HTTP ${response.Status} — ${msg}`);
-            return { Records: [], HasMore: false };
-        }
+        this.AssertFetchSucceeded(response, ctx.ObjectName, !ctx.CurrentCursor);
+        const records = this.RequireResults(response, ctx.ObjectName).map(raw => this.ToSyncRecord(raw, ctx.ObjectName));
 
-        const body = response.Body as {
-            results?: unknown[];
-            paging?: { next?: { after?: string } };
-        };
-
-        const rawResults = body.results ?? [];
-        const records: ExternalRecord[] = rawResults.map(r => {
-            const raw = r as Record<string, unknown>;
-            const flat = this.FlattenHubSpotRecord(raw);
-            return {
-                ExternalID: String(flat['hs_object_id'] ?? raw['id'] ?? ''),
-                ObjectType: ctx.ObjectName,
-                Fields: flat,
-            };
-        });
-
-        const nextCursor = body.paging?.next?.after;
+        const nextCursor = this.NextAfter(response);
         const hasMore = nextCursor != null;
 
         let newWatermark: string | undefined;
@@ -2760,6 +2830,17 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         };
     }
 
+    /** Maps a raw CRM record to the flattened shape the sync engine stores. */
+    private ToSyncRecord(raw: Record<string, unknown>, objectName: string): ExternalRecord {
+        const flat = this.FlattenHubSpotRecord(raw);
+        return { ExternalID: String(flat['hs_object_id'] ?? ''), ObjectType: objectName, Fields: flat };
+    }
+
+    /** The `after` token of the next page, or undefined on the last one. */
+    private NextAfter(response: RESTResponse): string | undefined {
+        return (response.Body as { paging?: { next?: { after?: string } } } | undefined)?.paging?.next?.after;
+    }
+
     /**
      * Fetches all pages from a single non-CRM API endpoint URL, accumulating all records.
      * Used as a building block for both flat and parameterized endpoint fetches.
@@ -2768,7 +2849,8 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         auth: RESTAuthContext,
         baseUrl: string,
         pkField: string,
-        objectName: string
+        objectName: string,
+        warnings: FetchWarning[]
     ): Promise<ExternalRecord[]> {
         const headers = this.BuildHeaders(auth);
         const allRecords: ExternalRecord[] = [];
@@ -2777,26 +2859,18 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         do {
             const url = cursor ? `${baseUrl}&after=${encodeURIComponent(cursor)}` : baseUrl;
             const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-            if (response.Status !== 200) {
-                const body = response.Body as Record<string, unknown> | undefined;
-                const msg = body?.message ?? body?.error ?? JSON.stringify(body);
-                console.warn(`[HubSpot] FetchAllPages failed for ${objectName}: HTTP ${response.Status} — ${msg}`);
-                break;
-            }
+            this.AssertFetchSucceeded(response, objectName, !cursor);
 
-            const body = response.Body as Record<string, unknown>;
-            const results = (body['results'] ?? body['objects'] ?? body['messages'] ?? []) as Array<Record<string, unknown>>;
-
+            const results = this.ReadNonCRMResults(response, objectName, !cursor, warnings);
             for (const raw of results) {
                 const id = String(raw[pkField] ?? raw['id'] ?? '');
                 const properties = raw['properties'] as Record<string, unknown> | undefined;
                 const fields = properties ? { ...raw, ...properties } : raw;
-                allRecords.push({ ExternalID: id, ObjectType: objectName, Fields: fields as Record<string, unknown> });
+                allRecords.push({ ExternalID: id, ObjectType: objectName, Fields: fields });
             }
 
             // Only follow pagination cursor when results were returned (avoid infinite loop)
-            const paging = body['paging'] as { next?: { after?: string } } | undefined;
-            cursor = results.length > 0 ? paging?.next?.after : undefined;
+            cursor = results.length > 0 ? this.NextAfter(response) : undefined;
         } while (cursor);
 
         return allRecords;
@@ -2807,22 +2881,12 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * fetches all parent records, then fetches children for each parent ID.
      * All child records are accumulated and returned as a single batch (HasMore: false).
      *
-     * Skips objects where parentObject is not found in NON_CRM_OBJECTS (config error).
-     * Skips objects with {appId} placeholder — these require Developer App configuration.
+     * A parent that no longer exists (404) is skipped with a warning; any other failure ends the fetch.
      */
     private async FetchParameterizedChanges(
         ctx: FetchContext,
         objConfig: typeof HubSpotConnector.NON_CRM_OBJECTS[number]
     ): Promise<FetchBatchResult> {
-        // {appId} placeholders require developer app config — not available at runtime
-        if (objConfig.apiPath.includes('{appId}')) {
-            console.warn(
-                `[HubSpot] ${ctx.ObjectName}: Parameterized endpoint requires {appId} (Developer App ID). ` +
-                `Configure AppID in connector settings to enable this object. Returning empty batch.`
-            );
-            return { Records: [], HasMore: false };
-        }
-
         const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
         const contextUser = ctx.ContextUser as UserInfo;
         const auth = await this.Authenticate(companyIntegration, contextUser);
@@ -2830,25 +2894,26 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // Find and validate parent config
         const parentConfig = HubSpotConnector.NON_CRM_OBJECTS.find(o => o.name === objConfig.parentObject);
         if (!parentConfig) {
-            console.warn(`[HubSpot] ${ctx.ObjectName}: parentObject '${objConfig.parentObject}' not found in NON_CRM_OBJECTS`);
-            return { Records: [], HasMore: false };
+            throw new Error(`[HubSpot] ${ctx.ObjectName}: parentObject '${objConfig.parentObject}' is not in NON_CRM_OBJECTS`);
         }
 
         // Fetch all parent records
+        const warnings: FetchWarning[] = [];
         const parentUrl = `${HUBSPOT_API_BASE}${parentConfig.apiPath}?limit=100`;
-        const parentRecords = await this.FetchAllPagesFromURL(auth, parentUrl, parentConfig.pkField, parentConfig.name);
+        const parentRecords = await this.FetchAllPagesFromURL(auth, parentUrl, parentConfig.pkField, parentConfig.name, warnings);
         if (parentRecords.length === 0) {
-            return { Records: [], HasMore: false };
+            return { Records: [], HasMore: false, Warnings: warnings };
         }
 
         // Extract the placeholder name from the apiPath (e.g. '{pipelineId}' → 'pipelineId')
         const placeholderMatch = objConfig.apiPath.match(/\{([^}]+)\}/);
         if (!placeholderMatch) {
-            return { Records: [], HasMore: false };
+            throw new Error(`[HubSpot] ${ctx.ObjectName}: apiPath '${objConfig.apiPath}' has a parentObject but no {placeholder}`);
         }
 
         // Fan-out: fetch children for each parent
         const allChildren: ExternalRecord[] = [];
+        const missingParents: string[] = [];
         for (const parent of parentRecords) {
             const parentId = String(parent.Fields[parentConfig.pkField] ?? parent.ExternalID ?? '');
             if (!parentId) continue;
@@ -2856,13 +2921,32 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             // Substitute placeholder with actual parent ID
             const childPath = objConfig.apiPath.replace(`{${placeholderMatch[1]}}`, encodeURIComponent(parentId));
             const childUrl = `${HUBSPOT_API_BASE}${childPath}?limit=100`;
-            const children = await this.FetchAllPagesFromURL(auth, childUrl, objConfig.pkField, ctx.ObjectName);
+            let children: ExternalRecord[];
+            try {
+                children = await this.FetchAllPagesFromURL(auth, childUrl, objConfig.pkField, ctx.ObjectName, warnings);
+            } catch (err) {
+                const parentIsGone = err instanceof HubSpotFetchError && err.Status === 404 && err.code === 'OBJECT_UNAVAILABLE';
+                if (!parentIsGone) throw err;
+                missingParents.push(parentId);
+                continue;
+            }
 
             // Tag each child with its parent ID so the record is traceable
             for (const child of children) {
                 child.Fields[`_parent_${parentConfig.pkField}`] = parentId;
                 allChildren.push(child);
             }
+        }
+
+        if (missingParents.length === parentRecords.length) {
+            throw this.ObjectUnavailable(ctx.ObjectName, `HubSpot answered HTTP 404 for all ${parentRecords.length} '${parentConfig.name}' parent(s)`);
+        }
+        if (missingParents.length > 0) {
+            warnings.push({
+                Code: 'PARENT_NOT_FOUND',
+                Message: `${missingParents.length} of ${parentRecords.length} '${parentConfig.name}' parent(s) answered HTTP 404, so their ${ctx.ObjectName} were not read.`,
+                Data: { object: ctx.ObjectName, missing: missingParents.length, sample: missingParents.slice(0, 5) },
+            });
         }
 
         // Apply watermark filtering client-side if watermark is set
@@ -2886,6 +2970,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             Records: filtered,
             HasMore: false,
             NewWatermarkValue: newWatermark,
+            Warnings: warnings,
         };
     }
 
@@ -2900,6 +2985,10 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         ctx: FetchContext,
         objConfig: typeof HubSpotConnector.NON_CRM_OBJECTS[number]
     ): Promise<FetchBatchResult> {
+        if (objConfig.apiPath.includes('{appId}')) {
+            throw this.ObjectUnavailable(ctx.ObjectName, 'its endpoint needs a HubSpot Developer App id, which this connector has no setting for');
+        }
+
         // Parameterized endpoints (apiPath with {placeholder}) require fan-out across parent IDs.
         // Dispatch to the specialized handler instead of building a URL with a literal placeholder.
         if (objConfig.parentObject) {
@@ -2925,7 +3014,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         } else {
             url = `${HUBSPOT_API_BASE}${objConfig.apiPath}?limit=${limit}`;
             if (ctx.CurrentCursor) {
-                url += `&after=${ctx.CurrentCursor}`;
+                url += `&after=${encodeURIComponent(ctx.CurrentCursor)}`;
             }
         }
 
@@ -2938,16 +3027,11 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         }
 
         const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-        if (response.Status !== 200) {
-            const body = response.Body as Record<string, unknown> | undefined;
-            const msg = body?.message ?? body?.error ?? JSON.stringify(body);
-            console.warn(`[HubSpot] Non-CRM fetch failed for ${ctx.ObjectName}: HTTP ${response.Status} — ${msg}`);
-            return { Records: [], HasMore: false };
-        }
+        this.AssertFetchSucceeded(response, ctx.ObjectName, !ctx.CurrentCursor);
 
+        const warnings: FetchWarning[] = [];
+        const results = this.ReadNonCRMResults(response, ctx.ObjectName, !ctx.CurrentCursor, warnings);
         const body = response.Body as Record<string, unknown>;
-        // SCIM responses use 'Resources' array; standard HubSpot uses 'results' or 'objects'
-        const results = (body['Resources'] ?? body['results'] ?? body['objects'] ?? []) as Array<Record<string, unknown>>;
 
         // Build ExternalRecords
         const records: ExternalRecord[] = results.map(raw => {
@@ -2993,8 +3077,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             // Standard HubSpot cursor pagination — only trust when results were returned.
             // Some endpoints (e.g. conversation_threads) return a next.after cursor even on
             // the last page, causing an infinite loop if followed blindly.
-            const paging = body['paging'] as { next?: { after?: string } } | undefined;
-            nextCursor = results.length > 0 ? paging?.next?.after : undefined;
+            nextCursor = results.length > 0 ? this.NextAfter(response) : undefined;
         }
 
         // Set watermark from latest record
@@ -3008,6 +3091,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             HasMore: !!nextCursor,
             NextCursor: nextCursor,
             NewWatermarkValue: newWatermark,
+            Warnings: warnings,
         };
     }
 
@@ -3034,323 +3118,198 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Fetches changed records using the HubSpot search API with server-side date filtering.
-     * Much more efficient than fetching ALL records and filtering client-side.
+     * Incremental scan of a CRM object: the live records changed since the watermark, then the records
+     * archived since it. Each call returns at most one page of records, so a large window or a mass
+     * delete is never held in memory or squeezed into one call.
      *
-     * Handles the search API's 10,000-results-per-window hard cap by keyset re-anchoring: results
-     * are sorted by (dateField, hs_object_id) ASCENDING, paginated within a window by the API's
-     * opaque `after` offset, and once that offset hits the 10k cap the NEXT window re-anchors with a
-     * compound filter `(dateField > anchor) OR (dateField == anchor AND hs_object_id > anchorId)`.
-     * This makes an incremental window — or a bulk-import cluster of >10k records that all share one
-     * `hs_lastmodifieddate` — page through completely in a single sync, instead of the watermark
-     * stalling on a same-timestamp cluster it can never advance past (which silently lost records).
-     * The date GTE watermark remains the primary filter throughout, so incremental sync is preserved.
-     *
-     * LIVE-VERIFY (confirm during the credentialed run against a real >10k same-timestamp cluster):
-     *  1. hs_object_id GT/EQ comparison in v3 search is NUMERIC, not lexicographic. HIGHEST STAKES — if
-     *     lexicographic, '2' > '10000' and the keyset would skip records. (hs_object_id is a sequential
-     *     64-bit integer / number-typed property, so numeric is expected, but prove it across an
-     *     id-magnitude boundary, e.g. ids 9, 10, 100, 1000 within one timestamp cluster.)
-     *  2. Datetime filter values accept epoch-millis-as-string for EQ/GT/GTE (the pre-existing GTE
-     *     watermark filter already relies on this, so a regression here would also break prior behavior).
-     *  3. The compound (dateField ASC, hs_object_id ASC) sort is honored deterministically across pages
-     *     and object types, so the last raw result is the true (date,id)-max keyset boundary.
-     *  4. `total` reflects the CURRENT filterGroups per re-anchored query (not a cached original count).
+     * The watermark is reported only with the last page. If any page fails, the error reaches the
+     * engine with the watermark still where it was, and the next run reads the whole window again.
      */
-    protected async FetchChangesViaSearch(ctx: FetchContext): Promise<FetchBatchResult> {
-        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
-        const contextUser = ctx.ContextUser as UserInfo;
-        const auth = await this.Authenticate(companyIntegration, contextUser);
-        const headers = this.BuildHeaders(auth);
+    private async FetchIncrementalChanges(ctx: FetchContext, watermark: string): Promise<FetchBatchResult> {
+        const cursor = this.ParseScanCursor(ctx.CurrentCursor);
+        return cursor.Phase === 'live'
+            ? this.FetchLiveChanges(ctx, watermark, cursor)
+            : this.FetchArchivedChanges(ctx, watermark, cursor);
+    }
 
-        const dateField = this.GetWatermarkField(ctx.ObjectName);
-        const watermarkMs = new Date(ctx.WatermarkValue!).getTime();
-        const properties = this.BuildEffectiveProperties(ctx.ObjectName, ctx.RequestedSourceFields);
-        const pageSize = Math.min(ctx.BatchSize ?? 100, 100); // HubSpot search API max is 100
-
-        const cursor = this.parseSearchCursor(ctx.CurrentCursor);
-        const isReanchored = cursor.anchorDateMs != null && cursor.anchorId != null;
-
-        // When re-anchored past a 10k window, the keyset predicate replaces the plain GTE filter.
-        // anchorDateMs is always >= watermarkMs (we only ever advance), so the keyset predicate
-        // subsumes the original watermark filter — incremental scope is never widened.
-        const filterGroups = isReanchored
-            ? [
-                  { filters: [{ propertyName: dateField, operator: 'GT', value: cursor.anchorDateMs }] },
-                  { filters: [
-                      { propertyName: dateField, operator: 'EQ', value: cursor.anchorDateMs },
-                      { propertyName: 'hs_object_id', operator: 'GT', value: cursor.anchorId },
-                  ] },
-              ]
-            : [{ filters: [{ propertyName: dateField, operator: 'GTE', value: String(watermarkMs) }] }];
-
-        const searchBody: Record<string, unknown> = {
-            filterGroups,
-            // ONE sort. HubSpot's v3 search accepts a single sort and answers HTTP 400 to any
-            // request carrying two, so the (dateField, hs_object_id) compound this path was written
-            // around could never execute — every incremental sync failed outright (#424).
-            //
-            // Losing the tie-breaker costs intra-cluster determinism, which the >10k keyset re-anchor
-            // depended on. That path now refuses to run rather than guess an anchor it cannot define
-            // (see computeSearchResume). Under the cap, `after` paginates one server-side result set,
-            // so a single sort is sufficient and this is simply correct.
-            sorts: [{ propertyName: dateField, direction: 'ASCENDING' }],
-            properties,
-            limit: pageSize,
-        };
-        if (cursor.after) {
-            searchBody['after'] = cursor.after;
+    /** Parses the cursor this connector issued for the previous page; no cursor starts a new scan. */
+    private ParseScanCursor(raw: string | undefined): HubSpotScanCursor {
+        if (!raw) return { Phase: 'live' };
+        const parsed = JSON.parse(raw) as HubSpotScanCursor;
+        if (parsed.Phase !== 'live' && parsed.Phase !== 'archived') {
+            throw new Error(`[HubSpot] Unrecognized scan cursor: ${raw}`);
         }
+        return parsed;
+    }
+
+    /**
+     * Reads one page of live records changed since the watermark, in hs_object_id order.
+     *
+     * Each page asks for ids greater than the last one read instead of using the API's `after` offset:
+     *  - an offset cannot go past 10,000 results, and an id filter has no such limit;
+     *  - HubSpot accepts one sort (#424), and ids are unique, so one sort is a complete order;
+     *  - a record edited during the scan keeps its id, so it cannot move and push another record
+     *    across a page boundary, which is what a modified-date order allows.
+     */
+    private async FetchLiveChanges(ctx: FetchContext, watermark: string, cursor: HubSpotScanCursor): Promise<FetchBatchResult> {
+        const auth = await this.Authenticate(ctx.CompanyIntegration as MJCompanyIntegrationEntity, ctx.ContextUser as UserInfo);
+        const dateField = this.GetWatermarkField(ctx.ObjectName);
+        const filters = [{ propertyName: dateField, operator: 'GTE', value: String(new Date(watermark).getTime()) }];
+        if (cursor.Position) filters.push({ propertyName: 'hs_object_id', operator: 'GT', value: cursor.Position });
 
         const url = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}/search`;
-        const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, searchBody);
-        this.ValidateCRUDResponse(response, 'FetchChangesViaSearch', ctx.ObjectName);
-
-        const body = response.Body as {
-            results?: unknown[];
-            total?: number;
-            paging?: { next?: { after?: string } };
-        };
-        const searchTotal = body.total ?? 0;
-
-        const rawResults = body.results ?? [];
-        const records: ExternalRecord[] = rawResults.map(r => {
-            const raw = r as Record<string, unknown>;
-            const flat = this.FlattenHubSpotRecord(raw);
-            return {
-                ExternalID: String(flat['hs_object_id'] ?? raw['id'] ?? ''),
-                ObjectType: ctx.ObjectName,
-                Fields: flat,
-            };
+        const response = await this.MakeHTTPRequest(auth, url, 'POST', this.BuildHeaders(auth), {
+            filterGroups: [{ filters }],
+            sorts: [{ propertyName: 'hs_object_id', direction: 'ASCENDING' }],
+            properties: this.BuildEffectiveProperties(ctx.ObjectName, ctx.RequestedSourceFields),
+            limit: Math.min(ctx.BatchSize ?? 100, 100),
         });
+        this.AssertFetchSucceeded(response, ctx.ObjectName, !ctx.CurrentCursor);
 
-        // Keyset anchor for the NEXT window = the last record in (date, id) sort order.
-        const anchor = this.extractSearchAnchor(rawResults, dateField);
-        const { nextCursor, hasMore, stalled } = this.computeSearchResume({
-            incoming: cursor,
-            pagingNextAfter: body.paging?.next?.after,
-            total: searchTotal,
-            lastAnchorDateMs: anchor.dateMs,
-            lastAnchorId: anchor.id,
-        });
-
-        if (stalled) {
-            // total exceeds the window cap but we couldn't form a keyset anchor to page past it. Fail
-            // LOUD rather than silently dropping the remainder: the engine catches this, marks the
-            // fetch incomplete, and leaves the watermark un-advanced so the next sync retries the gap.
-            throw new Error(
-                `HubSpot ${ctx.ObjectName}: search reported total=${searchTotal} (beyond the ` +
-                `${HUBSPOT_SEARCH_WINDOW_CAP}-record window cap) but the last page returned no keyset anchor, ` +
-                `so the scan cannot advance without risking silent record loss. Aborting this fetch; the ` +
-                `watermark is left un-advanced and the remainder is retried on the next sync.`
-            );
+        const records = this.RequireResults(response, ctx.ObjectName).map(raw => this.ToSyncRecord(raw, ctx.ObjectName));
+        const remaining = (response.Body as { total?: number }).total ?? 0;
+        if (records.length === 0 && remaining > 0) {
+            throw new Error(`[HubSpot] Search for ${ctx.ObjectName} reported ${remaining} more record(s) but returned none, so the scan cannot continue without losing them`);
         }
+        const position = this.AssertAscendingIds(records, cursor.Position, ctx.ObjectName);
 
-        if (searchTotal > HUBSPOT_SEARCH_WINDOW_CAP && !cursor.after && !isReanchored) {
-            // Informational only — the keyset re-anchor below pages through the whole window in this
-            // sync; this is no longer a multi-cycle stall, just a large object worth noting.
-            console.log(
-                `[HubSpot] ${ctx.ObjectName}: ${searchTotal} records since watermark exceed the 10k search window; ` +
-                `keyset-paginating by (${dateField}, hs_object_id) to fetch them all in this sync.`
-            );
-        }
-
-        // On the final page of the entire scan, also fetch archived (deleted) records since the
-        // watermark so they flow through the engine's delete pipeline.
-        if (!hasMore) {
-            const archived = await this.FetchArchivedCRMChanges(
-                auth, headers, ctx.ObjectName, dateField, watermarkMs, properties
-            );
-            if (archived.length > 0) {
-                console.log(`[HubSpot] ${ctx.ObjectName}: found ${archived.length} archived (deleted) record(s) since watermark`);
-                records.push(...archived);
-            }
-        }
-
-        let newWatermark: string | undefined;
-        if (!hasMore) {
-            const latest = this.FindLatestDate(records.filter(r => !r.IsDeleted), dateField);
-            if (latest) newWatermark = latest;
-        }
-
-        return {
-            Records: records,
-            HasMore: hasMore,
-            NextCursor: nextCursor ? JSON.stringify(nextCursor) : undefined,
-            NewWatermarkValue: newWatermark,
+        const progress: HubSpotScanCursor = {
+            Phase: 'live',
+            Position: position,
+            Ceiling: cursor.Ceiling ?? this.WatermarkCeiling(response),
+            Latest: this.LaterDate(cursor.Latest, this.FindLatestDate(records, dateField)),
         };
-    }
-
-    /**
-     * Parses the {@link HubSpotSearchCursor} threaded via FetchContext.CurrentCursor. Tolerates a
-     * legacy raw `after` string (pre-keyset format) by treating it as a plain window offset, so an
-     * in-flight sync mid-upgrade degrades gracefully rather than throwing.
-     */
-    protected parseSearchCursor(raw: string | undefined): HubSpotSearchCursor {
-        if (!raw) return {};
-        try {
-            const parsed: unknown = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object') return parsed as HubSpotSearchCursor;
-            // Parsed to a primitive (e.g. a bare numeric `after` like "9900" from the pre-keyset
-            // format) — treat the raw value as a plain window offset.
-            return { after: raw };
-        } catch {
-            return { after: raw };
+        if (this.NextAfter(response) != null) {
+            return { Records: records, HasMore: true, NextCursor: JSON.stringify(progress) };
         }
-    }
-
-    /**
-     * Extracts the keyset anchor (the last record's dateField-as-epoch-ms and hs_object_id) from a
-     * batch of raw search results. Because results are sorted (dateField, hs_object_id) ASCENDING,
-     * the last element is the maximum position and therefore the resume point for the next window.
-     * Returns undefined fields when the batch is empty or the values can't be parsed.
-     */
-    private extractSearchAnchor(
-        rawResults: unknown[],
-        dateField: string
-    ): { dateMs?: string; id?: string } {
-        if (rawResults.length === 0) return {};
-        const lastFlat = this.FlattenHubSpotRecord(rawResults[rawResults.length - 1] as Record<string, unknown>);
-        const id = lastFlat['hs_object_id'];
-        const result: { dateMs?: string; id?: string } = {};
-        if (id != null && String(id).length > 0) result.id = String(id);
-        const dateMs = this.toEpochMs(lastFlat[dateField]);
-        if (dateMs != null) result.dateMs = dateMs;
-        return result;
-    }
-
-    /**
-     * Normalizes a HubSpot datetime property value to an epoch-millis string for use in a search
-     * filter. Accepts both an ISO-8601 string (the usual v3 shape) and a bare epoch-millis numeric
-     * string (some endpoints/properties). Returns undefined when unparseable — callers then skip
-     * re-anchoring rather than seeking from a NaN position.
-     */
-    private toEpochMs(dateVal: unknown): string | undefined {
-        if (dateVal == null) return undefined;
-        const s = String(dateVal);
-        const iso = new Date(s).getTime();
-        if (!Number.isNaN(iso)) return String(iso);
-        const epoch = Number(s);
-        if (!Number.isNaN(epoch) && epoch > 0) return String(epoch);
-        return undefined;
-    }
-
-    /**
-     * Pure decision for the next search window, given this page's pagination + total. No network.
-     *
-     * - If more pages remain inside the current ≤10k window, advance the API `after` offset and keep
-     *   the same anchor.
-     * - Otherwise the window is exhausted (the API stopped returning `after`, or it reached the 10k
-     *   cap). If records still match the current filter (`total > cap`), re-anchor the next window on
-     *   the last record's (dateField, hs_object_id) keyset; else the scan is complete.
-     *
-     * `total` is the count matching the CURRENT filter, so after each re-anchor it shrinks by roughly
-     * one window until it falls to/under the cap — guaranteeing termination with no skipped records
-     * (the anchor's id strictly increases) and no duplicates (the keyset predicate excludes it).
-     */
-    protected computeSearchResume(args: {
-        incoming: HubSpotSearchCursor;
-        pagingNextAfter: string | undefined;
-        total: number;
-        lastAnchorDateMs: string | undefined;
-        lastAnchorId: string | undefined;
-    }): { nextCursor: HubSpotSearchCursor | undefined; hasMore: boolean; stalled?: boolean } {
-        const { incoming, pagingNextAfter, total, lastAnchorDateMs, lastAnchorId } = args;
-        const cap = HUBSPOT_SEARCH_WINDOW_CAP;
-
-        const withinWindow = pagingNextAfter != null && Number(pagingNextAfter) < cap;
-        if (withinWindow) {
-            return {
-                nextCursor: { after: pagingNextAfter, anchorDateMs: incoming.anchorDateMs, anchorId: incoming.anchorId },
-                hasMore: true,
-            };
+        if (await this.AppliesDeletes(ctx)) {
+            const next: HubSpotScanCursor = { ...progress, Phase: 'archived', Position: undefined };
+            return { Records: records, HasMore: true, NextCursor: JSON.stringify(next) };
         }
-
-        if (total > cap) {
-            // The keyset re-anchor is DISABLED, deliberately.
-            //
-            // It re-anchored on `(dateField > anchor) OR (dateField == anchor AND hs_object_id > anchorId)`,
-            // which is only sound when results are ordered by (dateField, hs_object_id). HubSpot accepts
-            // exactly one sort — a second is an unconditional HTTP 400 (#424) — so that ordering cannot be
-            // requested, and within a same-timestamp cluster the order is then unspecified. Taking the last
-            // row of an unordered cluster as the anchor would skip every other row in it: silent loss, on
-            // the largest objects, which is strictly worse than not advancing.
-            //
-            // So this falls through to the `stalled` path: the fetch aborts loudly, the watermark is left
-            // un-advanced, and the next sync retries. Restoring it needs a single-sort keyset — sort on
-            // hs_object_id alone with the date as a pure filter, carrying the running max date in the
-            // cursor since id order no longer puts the latest date on the last page — and that needs
-            // verifying against a real portal with a >10k same-timestamp cluster before it ships.
-            return { nextCursor: undefined, hasMore: false, stalled: true };
-        }
-
-        return { nextCursor: undefined, hasMore: false };
+        return { Records: records, HasMore: false, NewWatermarkValue: this.FinalWatermark(watermark, progress) };
     }
 
     /**
-     * Detects archived (deleted) CRM records since the given watermark.
+     * Reads archived (deleted) records up to the next page that has some archived since the watermark,
+     * and returns those flagged `IsDeleted` so the engine applies the map's DeleteBehavior.
      *
-     * Uses the HubSpot search API with `archived: true` so the same server-side
-     * GTE watermark filter applies — only records archived/modified since the last
-     * sync are returned. Returns them with `IsDeleted: true` so the integration
-     * engine routes them through the delete pipeline.
+     * HubSpot never returns archived records from search, so this reads the list endpoint. That
+     * endpoint has no date filter: every archived record HubSpot still holds is paged through, and
+     * older ones are dropped here. Pages with nothing new are passed over inside one call, because the
+     * engine reports a run of empty batches as a pagination bug.
      *
-     * Falls back to empty on any API error (e.g. object type doesn't support
-     * archived search) so delete detection degrades gracefully rather than
-     * blocking the active-record sync.
+     * An object type with no archived listing (a 4xx rejection of the first page) still syncs its live
+     * records. The run then carries a warning that deletes are not detected for it.
      */
-    private async FetchArchivedCRMChanges(
-        auth: RESTAuthContext,
-        headers: Record<string, string>,
-        objectName: string,
-        dateField: string,
-        watermarkMs: number,
-        properties: string[]
-    ): Promise<ExternalRecord[]> {
-        const url = `${HUBSPOT_API_BASE}/crm/v3/objects/${objectName}/search`;
-        const allDeleted: ExternalRecord[] = [];
-        let cursor: string | undefined;
+    private async FetchArchivedChanges(ctx: FetchContext, watermark: string, cursor: HubSpotScanCursor): Promise<FetchBatchResult> {
+        const auth = await this.Authenticate(ctx.CompanyIntegration as MJCompanyIntegrationEntity, ctx.ContextUser as UserInfo);
+        const properties = this.BuildPropertiesParam(ctx.ObjectName, ctx.RequestedSourceFields);
+        const baseUrl = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}?archived=true&limit=100${properties}`;
+        const deadline = Date.now() + ARCHIVED_SCAN_BUDGET_MS;
 
+        let deleted: ExternalRecord[] = [];
+        let position = cursor.Position;
         do {
-            const searchBody: Record<string, unknown> = {
-                filterGroups: [{
-                    filters: [{
-                        propertyName: dateField,
-                        operator: 'GTE',
-                        value: String(watermarkMs),
-                    }],
-                }],
-                // One sort, for the same reason as the active path: a second one is an unconditional
-                // HTTP 400 from HubSpot (#424). This scan pages a single result set via `after` and
-                // never re-anchors, so it needs no tie-breaker.
-                sorts: [{ propertyName: dateField, direction: 'ASCENDING' }],
-                properties,
-                limit: 100,
-                archived: true,
-            };
-            if (cursor) searchBody['after'] = cursor;
-
-            const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, searchBody);
-            if (response.Status !== 200) break; // silently skip — object may not support archived search
-
-            const body = response.Body as { results?: unknown[]; paging?: { next?: { after?: string } } };
-            const rawResults = body.results ?? [];
-
-            for (const r of rawResults) {
-                const raw = r as Record<string, unknown>;
-                const flat = this.FlattenHubSpotRecord(raw);
-                allDeleted.push({
-                    ExternalID: String(flat['hs_object_id'] ?? raw['id'] ?? ''),
-                    ObjectType: objectName,
-                    Fields: flat,
-                    IsDeleted: true,
-                });
+            const url = position ? `${baseUrl}&after=${encodeURIComponent(position)}` : baseUrl;
+            const response = await this.MakeHTTPRequest(auth, url, 'GET', this.BuildHeaders(auth));
+            if (!position && [400, 403, 404, 405].includes(response.Status)) {
+                return this.WithoutDeleteDetection(ctx.ObjectName, response.Status, this.FinalWatermark(watermark, cursor));
             }
+            this.AssertFetchSucceeded(response, ctx.ObjectName, false);
 
-            cursor = rawResults.length > 0 ? body.paging?.next?.after : undefined;
-        } while (cursor);
+            deleted = this.ArchivedSince(this.RequireResults(response, ctx.ObjectName), watermark, ctx.ObjectName);
+            const next = this.NextAfter(response);
+            if (next != null && next === position) {
+                throw new Error(`[HubSpot] The archived ${ctx.ObjectName} listing returned the same page token twice ('${next}'), so the scan cannot advance`);
+            }
+            position = next;
+        } while (position != null && deleted.length === 0 && Date.now() < deadline);
 
-        return allDeleted;
+        if (position != null) {
+            return { Records: deleted, HasMore: true, NextCursor: JSON.stringify({ ...cursor, Position: position }) };
+        }
+        return { Records: deleted, HasMore: false, NewWatermarkValue: this.FinalWatermark(watermark, cursor) };
+    }
+
+    /**
+     * The records of an archived page that were deleted since the watermark. `archived` is checked on
+     * each record, because a live row must never reach the delete pipeline. A record with no
+     * `archivedAt` is kept: applying a delete twice is harmless, and dropping it would lose the delete.
+     */
+    private ArchivedSince(page: Record<string, unknown>[], watermark: string, objectName: string): ExternalRecord[] {
+        const since = Date.parse(watermark);
+        return page
+            .filter(raw => raw['archived'] === true && (raw['archivedAt'] == null || Date.parse(String(raw['archivedAt'])) >= since))
+            .map(raw => ({ ...this.ToSyncRecord(raw, objectName), IsDeleted: true }));
+    }
+
+    /** Ends a scan whose object type has no archived listing: complete, but saying deletes were not read. */
+    private WithoutDeleteDetection(objectName: string, status: number, newWatermark: string | undefined): FetchBatchResult {
+        return {
+            Records: [],
+            HasMore: false,
+            NewWatermarkValue: newWatermark,
+            Warnings: [{
+                Code: 'DELETE_DETECTION_UNAVAILABLE',
+                Message: `HubSpot would not list archived ${objectName} (HTTP ${status}), so records deleted in HubSpot are not detected by incremental syncs. A full sync still finds them.`,
+                Data: { object: objectName, status },
+            }],
+        };
+    }
+
+    /**
+     * Checks that a page continues the scan in ascending id order and returns its last id.
+     *
+     * The next page asks for ids greater than that one, so a page that is out of order (ids compared as
+     * text, for example) would make the scan skip records. HubSpot does not document the order, so it
+     * is verified on every page instead of assumed.
+     */
+    private AssertAscendingIds(records: ExternalRecord[], previous: string | undefined, objectName: string): string | undefined {
+        let last = previous;
+        for (const { ExternalID: id } of records) {
+            if (!/^\d+$/.test(id) || (last != null && BigInt(id) <= BigInt(last))) {
+                throw new Error(`[HubSpot] Search for ${objectName} returned id '${id}' after '${last ?? ''}', which is not ascending order; stopping so that no record is skipped`);
+            }
+            last = id;
+        }
+        return last;
+    }
+
+    /** The latest watermark a scan may report, taken from HubSpot's own clock when it sends one. */
+    private WatermarkCeiling(firstResponse: RESTResponse): string {
+        const serverTime = Date.parse(firstResponse.Headers['date'] ?? '');
+        return new Date((Number.isNaN(serverTime) ? Date.now() : serverTime) - SEARCH_INDEX_LAG_MS).toISOString();
+    }
+
+    /** The watermark for a finished scan, or undefined to keep the current one. It never moves back. */
+    private FinalWatermark(current: string, scan: HubSpotScanCursor): string | undefined {
+        if (!scan.Latest || !scan.Ceiling) return undefined;
+        const candidate = scan.Latest < scan.Ceiling ? scan.Latest : scan.Ceiling;
+        return Date.parse(candidate) > Date.parse(current) ? candidate : undefined;
+    }
+
+    /** The later of two optional `toISOString()` dates, which order correctly as text. */
+    private LaterDate(a: string | undefined, b: string | undefined): string | undefined {
+        if (!a || !b) return a ?? b;
+        return a > b ? a : b;
+    }
+
+    /**
+     * Whether any enabled map of this object acts on deletes. When all of them ignore deletes, reading
+     * the archived records is wasted requests, and the engine counts each one as a failed record.
+     */
+    private async AppliesDeletes(ctx: FetchContext): Promise<boolean> {
+        const objectName = ctx.ObjectName.replace(/'/g, "''");
+        const maps = await new RunView().RunView<{ DeleteBehavior: string }>({
+            EntityName: 'MJ: Company Integration Entity Maps',
+            ExtraFilter: `ExternalObjectName='${objectName}' AND SyncEnabled=1 AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
+            Fields: ['DeleteBehavior'],
+            ResultType: 'simple',
+        }, ctx.ContextUser);
+        if (!maps.Success) {
+            throw new Error(`[HubSpot] Could not read the delete behavior of ${ctx.ObjectName}: ${maps.ErrorMessage}`);
+        }
+        return maps.Results.some(m => m.DeleteBehavior !== 'DoNothing');
     }
 
     /** Returns the watermark date field name for a given object type. */
@@ -3549,7 +3508,10 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             ResultType: 'simple',
         }, ctx.ContextUser);
 
-        if (!entityMapResult.Success || entityMapResult.Results.length === 0) {
+        if (!entityMapResult.Success) {
+            throw new Error(`[HubSpot] Could not read the entity map of ${fromType}: ${entityMapResult.ErrorMessage}`);
+        }
+        if (entityMapResult.Results.length === 0) {
             console.warn(`[HubSpot] No entity map found for ${fromType} — skipping association fetch`);
             return [];
         }
@@ -3561,7 +3523,9 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             ResultType: 'simple',
         }, ctx.ContextUser);
 
-        if (!idsResult.Success) return [];
+        if (!idsResult.Success) {
+            throw new Error(`[HubSpot] Could not read the synced ${fromType} ids from '${entityName}': ${idsResult.ErrorMessage}`);
+        }
         return idsResult.Results
             .map(r => String(r['hs_object_id']))
             .filter(id => id && id !== 'undefined' && id !== 'null');

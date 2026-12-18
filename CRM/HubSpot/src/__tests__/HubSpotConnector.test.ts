@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { RunView } from '@memberjunction/core';
 import type { FetchContext, FetchBatchResult, RESTResponse, RESTAuthContext, CreateRecordContext, UpsertRecordContext } from '@memberjunction/integration-engine';
 import { HubSpotConnector } from '../HubSpotConnector.js';
 
@@ -423,221 +424,6 @@ describe('HubSpotConnector (unit)', () => {
     });
 });
 
-// --- Search keyset pagination: 10k-window cap + same-timestamp cluster fix (no DB/API) ---
-
-type MockFilter = { propertyName: string; operator: string; value: string };
-type MockGroup = { filters: MockFilter[] };
-
-/**
- * Drives FetchChangesViaSearch against an in-memory HubSpot search API that models a single
- * same-`hs_lastmodifieddate` cluster of `clusterSize` records (ids 1..clusterSize), the API's
- * 10,000-results `after`-offset window cap, and the `archived:true` delete-detection call (empty).
- * No network, no DB — overrides the two protected seams (Authenticate, MakeHTTPRequest).
- */
-class KeysetTestHubSpot extends HubSpotConnector {
-    public clusterDateIso = '2024-06-01T00:00:00.000Z';
-    public clusterSize = 0;
-    public sortsSeen: unknown[] = [];
-    public reanchorFloors = new Set<number>();
-    /** Simulate the HubSpot contract violation: a non-empty `total` with an empty results page. */
-    public emptyPageWithLargeTotal = false;
-
-    public runParseCursor(raw: string | undefined): { after?: string; anchorDateMs?: string; anchorId?: string } {
-        return this.parseSearchCursor(raw);
-    }
-    public runComputeResume(args: {
-        incoming: { after?: string; anchorDateMs?: string; anchorId?: string };
-        pagingNextAfter: string | undefined;
-        total: number;
-        lastAnchorDateMs: string | undefined;
-        lastAnchorId: string | undefined;
-    }): { nextCursor: { after?: string; anchorDateMs?: string; anchorId?: string } | undefined; hasMore: boolean } {
-        return this.computeSearchResume(args);
-    }
-    public runFetchViaSearch(ctx: FetchContext): Promise<FetchBatchResult> {
-        return this.FetchChangesViaSearch(ctx);
-    }
-
-    protected async Authenticate(): Promise<RESTAuthContext> {
-        return { Token: 'test-token' };
-    }
-
-    protected async MakeHTTPRequest(
-        _auth: RESTAuthContext,
-        _url: string,
-        _method: string,
-        _headers: Record<string, string>,
-        body?: unknown
-    ): Promise<RESTResponse> {
-        const b = (body ?? {}) as { filterGroups?: MockGroup[]; sorts?: unknown[]; after?: string; archived?: boolean };
-        if (b.archived) {
-            return { Status: 200, Body: { results: [], total: 0 }, Headers: {} };
-        }
-        if (b.sorts) this.sortsSeen.push(b.sorts);
-
-        if (this.emptyPageWithLargeTotal) {
-            // total beyond the cap but an empty page → no keyset anchor can be formed.
-            return { Status: 200, Body: { results: [], total: 25_000 }, Headers: {} };
-        }
-
-        // All records share one date, so the keyset reduces to an exclusive lower bound on id.
-        const floorId = this.floorIdFromFilter(b.filterGroups ?? []);
-        if (floorId > 0) this.reanchorFloors.add(floorId);
-
-        const total = Math.max(0, this.clusterSize - floorId);
-        const offset = b.after ? Number(b.after) : 0;
-        const startId = floorId + offset + 1;
-        const results: unknown[] = [];
-        for (let i = 0; i < 100 && startId + i <= this.clusterSize; i++) {
-            const id = startId + i;
-            results.push({ id: String(id), properties: { hs_object_id: String(id), hs_lastmodifieddate: this.clusterDateIso } });
-        }
-        const nextOffset = offset + 100;
-        const moreRemain = floorId + nextOffset < this.clusterSize;
-        const underCap = nextOffset < 10_000; // HubSpot won't serve after >= 10000
-        const nextAfter = moreRemain && underCap && results.length === 100 ? String(nextOffset) : undefined;
-        return {
-            Status: 200,
-            Body: { results, total, paging: nextAfter ? { next: { after: nextAfter } } : undefined },
-            Headers: {},
-        };
-    }
-
-    private floorIdFromFilter(filterGroups: MockGroup[]): number {
-        for (const g of filterGroups) {
-            for (const f of g.filters ?? []) {
-                if (f.propertyName === 'hs_object_id' && f.operator === 'GT') return Number(f.value);
-            }
-        }
-        return 0; // base GTE-watermark filter → all cluster records match
-    }
-}
-
-describe('HubSpotConnector — search keyset pagination (10k window cap fix)', () => {
-    describe('parseSearchCursor', () => {
-        const c = new KeysetTestHubSpot();
-        it('returns empty for undefined/empty input', () => {
-            expect(c.runParseCursor(undefined)).toEqual({});
-            expect(c.runParseCursor('')).toEqual({});
-        });
-        it('round-trips a JSON keyset cursor', () => {
-            expect(c.runParseCursor(JSON.stringify({ anchorDateMs: '123', anchorId: '50' }))).toEqual({ anchorDateMs: '123', anchorId: '50' });
-        });
-        it('round-trips a JSON window cursor', () => {
-            expect(c.runParseCursor(JSON.stringify({ after: '200' }))).toEqual({ after: '200' });
-        });
-        it('treats a legacy bare numeric after as a window offset', () => {
-            expect(c.runParseCursor('9900')).toEqual({ after: '9900' });
-        });
-    });
-
-    describe('computeSearchResume decision table', () => {
-        const c = new KeysetTestHubSpot();
-        it('continues within a window when the next offset is under the cap (anchor preserved)', () => {
-            const r = c.runComputeResume({ incoming: { anchorDateMs: 'T', anchorId: '5' }, pagingNextAfter: '200', total: 50_000, lastAnchorDateMs: 'T', lastAnchorId: '300' });
-            expect(r.hasMore).toBe(true);
-            expect(r.nextCursor).toEqual({ after: '200', anchorDateMs: 'T', anchorId: '5' });
-        });
-        it('STALLS rather than keyset re-anchoring when the window is exhausted but records remain', () => {
-            // The re-anchor needed a (dateField, hs_object_id) ordering that HubSpot will not accept
-            // (one sort only, #424). Guessing an anchor out of an unordered cluster would skip records,
-            // so the scan aborts loudly and the watermark stays put.
-            const r = c.runComputeResume({ incoming: {}, pagingNextAfter: undefined, total: 25_000, lastAnchorDateMs: '1717', lastAnchorId: '10000' });
-            expect(r.hasMore).toBe(false);
-            expect(r.nextCursor).toBeUndefined();
-            expect(r.stalled).toBe(true);
-        });
-        it('STALLS once the API offset reaches the 10k cap, even with an anchor available', () => {
-            const r = c.runComputeResume({ incoming: {}, pagingNextAfter: '10000', total: 25_000, lastAnchorDateMs: '1717', lastAnchorId: '10000' });
-            expect(r.hasMore).toBe(false);
-            expect(r.nextCursor).toBeUndefined();
-            expect(r.stalled).toBe(true);
-        });
-        it('completes when the window is exhausted and total is within the cap', () => {
-            const r = c.runComputeResume({ incoming: {}, pagingNextAfter: undefined, total: 5_000, lastAnchorDateMs: '1717', lastAnchorId: '25000' });
-            expect(r.hasMore).toBe(false);
-            expect(r.nextCursor).toBeUndefined();
-        });
-        it('flags STALLED (not silent completion) when total exceeds the cap but no anchor can be formed', () => {
-            const r = c.runComputeResume({ incoming: {}, pagingNextAfter: undefined, total: 25_000, lastAnchorDateMs: undefined, lastAnchorId: undefined });
-            expect(r.hasMore).toBe(false);
-            expect(r.nextCursor).toBeUndefined();
-            expect(r.stalled).toBe(true); // caller must fail loud, not drop the remaining records
-        });
-
-        it('does NOT flag stalled on a normal within-cap completion', () => {
-            const r = c.runComputeResume({ incoming: {}, pagingNextAfter: undefined, total: 5_000, lastAnchorDateMs: '1717', lastAnchorId: '5000' });
-            expect(r.hasMore).toBe(false);
-            expect(r.stalled).toBeFalsy();
-        });
-    });
-
-    describe('FetchChangesViaSearch end-to-end', () => {
-        function baseCtx(): FetchContext {
-            return {
-                CompanyIntegration: {},
-                ContextUser: {},
-                ObjectName: 'companies',
-                WatermarkValue: '2023-01-01T00:00:00.000Z',
-                BatchSize: 100,
-                RequestedSourceFields: ['hs_object_id', 'hs_lastmodifieddate'],
-            } as unknown as FetchContext;
-        }
-
-        async function drain(connector: KeysetTestHubSpot): Promise<string[]> {
-            const ids: string[] = [];
-            let cursor: string | undefined;
-            let hasMore = true;
-            let guard = 0;
-            while (hasMore) {
-                if (++guard > 5_000) throw new Error('runaway pagination loop');
-                const ctx = { ...baseCtx(), CurrentCursor: cursor } as unknown as FetchContext;
-                const batch = await connector.runFetchViaSearch(ctx);
-                for (const r of batch.Records) if (!r.IsDeleted) ids.push(r.ExternalID);
-                hasMore = batch.HasMore;
-                cursor = batch.NextCursor;
-            }
-            return ids;
-        }
-
-        it('aborts loudly on a >10k cluster instead of silently dropping the remainder', async () => {
-            const connector = new KeysetTestHubSpot();
-            connector.clusterSize = 25_000;
-            // Leaving the watermark un-advanced and retrying beats inventing a keyset anchor that
-            // would skip most of the cluster. The gap is visible; silent loss would not be.
-            await expect(drain(connector)).rejects.toThrow(/cannot advance without risking silent record loss/i);
-            expect(connector.reanchorFloors.size).toBe(0);
-        });
-
-        it('sends exactly ONE sort — HubSpot answers 400 to any request carrying two', async () => {
-            const connector = new KeysetTestHubSpot();
-            connector.clusterSize = 250;
-            await drain(connector);
-            expect(connector.sortsSeen.length).toBeGreaterThan(0);
-            for (const sorts of connector.sortsSeen) {
-                const arr = sorts as Array<{ propertyName: string }>;
-                expect(arr).toHaveLength(1);
-                expect(arr[0].propertyName).toBe('hs_lastmodifieddate');
-            }
-        });
-
-        it('terminates in one window with no re-anchor when total <= 10k (backward compatible)', async () => {
-            const connector = new KeysetTestHubSpot();
-            connector.clusterSize = 250;
-            const ids = await drain(connector);
-            expect(ids.length).toBe(250);
-            expect(connector.reanchorFloors.size).toBe(0);
-        });
-
-        it('throws loudly (no silent drop) when total > cap but a page returns no keyset anchor', async () => {
-            const connector = new KeysetTestHubSpot();
-            connector.emptyPageWithLargeTotal = true;
-            const ctx = { ...baseCtx(), CurrentCursor: undefined } as unknown as FetchContext;
-            await expect(connector.runFetchViaSearch(ctx)).rejects.toThrow(/cannot advance without risking silent record loss/);
-        });
-    });
-});
-
 // --- Requested properties (Integrations #425) ---
 
 /** Exposes the two CRM read paths so tests can assert the properties each one asks HubSpot for. */
@@ -645,8 +431,9 @@ class PropertiesTestHubSpot extends TestHubSpotConnector {
     public runFullLoad(ctx: FetchContext): Promise<FetchBatchResult> {
         return (this as unknown as { FetchCRMFullLoad(c: FetchContext): Promise<FetchBatchResult> }).FetchCRMFullLoad(ctx);
     }
-    public runFetchViaSearch(ctx: FetchContext): Promise<FetchBatchResult> {
-        return this.FetchChangesViaSearch(ctx);
+    public runIncremental(ctx: FetchContext): Promise<FetchBatchResult> {
+        return (this as unknown as { FetchIncrementalChanges(c: FetchContext, w: string): Promise<FetchBatchResult> })
+            .FetchIncrementalChanges(ctx, ctx.WatermarkValue ?? '');
     }
 }
 
@@ -684,11 +471,17 @@ describe('HubSpotConnector requested properties (#425)', () => {
 
     it('incremental search requests a mapped custom property alongside the default list', async () => {
         const connector = new PropertiesTestHubSpot();
-        connector.Responses.push(EMPTY_SEARCH, EMPTY_SEARCH); // active page, then archived (delete) scan
-        await connector.runFetchViaSearch(propsCtx('contacts', '2026-01-01T00:00:00.000Z', ['custom_member_tier']));
+        connector.Responses.push(EMPTY_SEARCH, EMPTY_LIST); // live page, then archived (delete) page
+        vi.spyOn(RunView.prototype, 'RunView').mockResolvedValue(
+            { Success: true, Results: [{ DeleteBehavior: 'SoftDelete' }] } as unknown as Awaited<ReturnType<RunView['RunView']>>
+        );
+        const ctx = propsCtx('contacts', '2026-01-01T00:00:00.000Z', ['custom_member_tier']);
+        const live = await connector.runIncremental(ctx);
+        await connector.runIncremental({ ...ctx, CurrentCursor: live.NextCursor });
+        vi.restoreAllMocks();
 
-        for (const req of connector.Captured) {
-            const props = (req.body as { properties: string[] }).properties;
+        const [search, archivedList] = connector.Captured;
+        for (const props of [(search.body as { properties: string[] }).properties, urlProperties(archivedList.url)]) {
             expect(props).toContain('custom_member_tier');
             expect(props).toContain('firstname');
         }

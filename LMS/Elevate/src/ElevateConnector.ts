@@ -616,7 +616,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         await this.VerifyLearnedFields(auth, companyIntegration, obj, route, columns, firstFilters, warnings);
 
         const requestable = await this.RequestableSelectorsFor(companyIntegration, ctx.ContextUser, route, iofs);
-        const rows: Record<string, unknown>[] = [];
+        let rows: Record<string, unknown>[] = [];
         let nextWindowStart: string | undefined;
 
         if (windows.length === 0) {
@@ -624,16 +624,17 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             // query, and the completeness tripwire inside RunReportQuery is what proves it actually
             // returned everything.
             const filters = this.WatermarkFilter(obj, ctx);
-            rows.push(...await this.RunReportQuery(auth, companyIntegration, obj, route, columns, filters, warnings, ctx, requestable));
+            rows = await this.RunReportQuery(auth, companyIntegration, obj, route, columns, filters, warnings, ctx, requestable);
         } else {
             for (let i = 0; i < windows.length; i++) {
                 if (rows.length >= batchLimit) {
                     nextWindowStart = windows[i].From;
                     break;
                 }
-                rows.push(...await this.RunWindow(
+                const windowRows = await this.RunWindow(
                     auth, companyIntegration, obj, route, columns, windowField!, windows[i], warnings, ctx, 0, requestable,
-                ));
+                );
+                for (const row of windowRows) rows.push(row);
             }
         }
 
@@ -1361,9 +1362,10 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         warnings.length = before;          // the parent window is superseded by its halves.
         const out: Record<string, unknown>[] = [];
         for (const half of halves) {
-            out.push(...await this.RunWindow(
+            const halfRows = await this.RunWindow(
                 auth, companyIntegration, obj, route, columns, windowField, half, warnings, ctx, depth + 1, requestable,
-            ));
+            );
+            for (const row of halfRows) out.push(row);
         }
         return out;
     }

@@ -372,6 +372,15 @@ describe('ElevateConnector — the POST envelope read path', () => {
         expect(Object.values(req.body!.fields as Record<string, boolean>).every(v => v === true)).toBe(true);
     });
 
+    it('reads a whole-report answer of any size (#543)', async () => {
+        // One report query is unpaged, so its size is the client's data size. Spreading it into push()
+        // passes every row as an argument, which overflows the stack past roughly 100,000 rows.
+        const rows = Array.from({ length: 200_000 }, (_, i) => ({ ...productRows[0], id: String(i + 1) }));
+        connector.Canned.push({ response: ok(envelope(rows, productLabels)) });
+        const batch = await connector.FetchChanges(fetchCtx(ci, 'Product'));
+        expect(batch.Records).toHaveLength(200_000);
+    });
+
     it('routes the resource wire value FROM METADATA and refuses to guess when it is absent', async () => {
         const c = makeConnector([[unroutableIO, []]]);
         await expect(c.FetchChanges(fetchCtx(ci, 'Unroutable')))

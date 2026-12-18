@@ -19,6 +19,7 @@
     "lint:writable-pk": "node scripts/lint-writable-pk.mjs",
     "lint:declared-fks": "node scripts/lint-declared-foreign-keys.mjs",
     "lint:pagination": "node scripts/lint-pagination-honesty.mjs",
+    "lint:spread": "node scripts/lint-unbounded-spread.mjs",
     "audit:unlistable": "node scripts/audit-unlistable-objects.mjs",
     "check:catalog-freshness": "node scripts/check-catalog-freshness.mjs",
     "sync:publish-scope": "node scripts/sync-publish-scope.mjs",

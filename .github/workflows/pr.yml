@@ -60,6 +60,11 @@ jobs:
       - name: Connectors reporting HasMore:false can advance a page
         run: npm run lint:pagination
 
+      # `push(...rows)` passes every row as a function argument and overflows the stack past
+      # ~100,000 of them, so it fails only on the largest tenants (#543).
+      - name: No unbounded array spread into push()
+        run: npm run lint:spread
+
       # Better guessing beats trial-and-error: string sizing is empirical (a live
       # bio was 2,595 chars vs the 255 default and records SKIP, not truncate).
       # Prose fields at the raw default fail the build; url/email tiers advise.
