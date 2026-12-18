@@ -98,11 +98,11 @@ const REQUEST_TIMEOUT_MS = 30000;
 const MIN_REQUEST_INTERVAL_MS = 100;
 
 /**
- * How far behind "now" an incremental watermark must stay. HubSpot documents that a changed record
+ * How far before the start of a scan its watermark is placed. HubSpot documents that a changed record
  * "may take a few moments" to appear in search results, so an edit made just before a scan can be
- * invisible to it. Re-reading this window on the next run costs nothing: unchanged rows are skipped.
+ * invisible to it. Reading this window again on the next run is cheap.
  */
-const SEARCH_INDEX_LAG_MS = 60_000;
+const SEARCH_INDEX_LAG_MS = 5 * 60_000;
 
 /**
  * How long one fetch may keep passing over archived pages that hold nothing new before it hands back
@@ -120,10 +120,18 @@ interface HubSpotScanCursor {
     Phase: 'live' | 'archived';
     /** Live: the highest hs_object_id already read. Archived: the list endpoint's opaque `after`. */
     Position?: string;
-    /** The watermark may not pass this (ISO): records changed later may not have been read. */
-    Ceiling?: string;
-    /** Latest modified date seen so far (ISO). Rows arrive in id order, so it can be on any page. */
-    Latest?: string;
+    /** The watermark the scan earns when it finishes (ISO): everything changed before this was read. */
+    Watermark?: string;
+}
+
+/** HubSpot's limit of inputs per v4 association batch read. */
+const ASSOCIATION_PARENTS_PER_BATCH = 100;
+
+/** One parent in a v4 association batch read response. */
+interface HubSpotAssociationResult {
+    from: { id: string };
+    to?: Array<{ toObjectId: number; associationTypes: Array<{ label?: string; typeId: number; category: string }> }>;
+    paging?: { next?: { after?: string } };
 }
 
 /**
@@ -2176,33 +2184,17 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Returns the records of a non-CRM page. These endpoints do not share one envelope, so a first page
-     * that holds no known collection is reported as a warning rather than refused. On a later page, or
-     * when the body could not be read at all (`{}`), it is an error, as in {@link RequireResults}.
+     * Returns the records of a non-CRM page. These endpoints do not share one envelope; a body with none
+     * of the known ones is an error for the same reason as in {@link RequireResults}.
      */
-    private ReadNonCRMResults(
-        response: RESTResponse,
-        objectName: string,
-        isFirstRequest: boolean,
-        warnings: FetchWarning[]
-    ): Record<string, unknown>[] {
+    private RequireNonCRMResults(response: RESTResponse, objectName: string): Record<string, unknown>[] {
         const body = (response.Body ?? {}) as Record<string, unknown>;
         // SCIM uses 'Resources'; standard HubSpot endpoints use 'results', 'objects' or 'messages'.
         const collection = body['Resources'] ?? body['results'] ?? body['objects'] ?? body['messages'];
-        if (Array.isArray(collection)) return collection as Record<string, unknown>[];
-
-        const keys = Object.keys(body);
-        if (keys.length === 0 || !isFirstRequest) {
-            throw new Error(`[HubSpot] Fetch for ${objectName} returned HTTP ${response.Status} without a record list (keys: ${keys.join(', ') || 'none'})`);
+        if (!Array.isArray(collection)) {
+            throw new Error(`[HubSpot] Fetch for ${objectName} returned HTTP ${response.Status} without a record list this connector knows (keys: ${Object.keys(body).join(', ') || 'none'})`);
         }
-        if (!warnings.some(w => w.Code === 'UNRECOGNIZED_RESPONSE' && w.Data?.['object'] === objectName)) {
-            warnings.push({
-                Code: 'UNRECOGNIZED_RESPONSE',
-                Message: `HubSpot answered for "${objectName}" but the response has no record list this connector knows, so 0 records were read from it.`,
-                Data: { object: objectName, keys },
-            });
-        }
-        return [];
+        return collection as Record<string, unknown>[];
     }
 
     /**
@@ -2849,8 +2841,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         auth: RESTAuthContext,
         baseUrl: string,
         pkField: string,
-        objectName: string,
-        warnings: FetchWarning[]
+        objectName: string
     ): Promise<ExternalRecord[]> {
         const headers = this.BuildHeaders(auth);
         const allRecords: ExternalRecord[] = [];
@@ -2861,7 +2852,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
             this.AssertFetchSucceeded(response, objectName, !cursor);
 
-            const results = this.ReadNonCRMResults(response, objectName, !cursor, warnings);
+            const results = this.RequireNonCRMResults(response, objectName);
             for (const raw of results) {
                 const id = String(raw[pkField] ?? raw['id'] ?? '');
                 const properties = raw['properties'] as Record<string, unknown> | undefined;
@@ -2898,11 +2889,10 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         }
 
         // Fetch all parent records
-        const warnings: FetchWarning[] = [];
         const parentUrl = `${HUBSPOT_API_BASE}${parentConfig.apiPath}?limit=100`;
-        const parentRecords = await this.FetchAllPagesFromURL(auth, parentUrl, parentConfig.pkField, parentConfig.name, warnings);
+        const parentRecords = await this.FetchAllPagesFromURL(auth, parentUrl, parentConfig.pkField, parentConfig.name);
         if (parentRecords.length === 0) {
-            return { Records: [], HasMore: false, Warnings: warnings };
+            return { Records: [], HasMore: false };
         }
 
         // Extract the placeholder name from the apiPath (e.g. '{pipelineId}' → 'pipelineId')
@@ -2914,6 +2904,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // Fan-out: fetch children for each parent
         const allChildren: ExternalRecord[] = [];
         const missingParents: string[] = [];
+        let objectAnswered = false;
         for (const parent of parentRecords) {
             const parentId = String(parent.Fields[parentConfig.pkField] ?? parent.ExternalID ?? '');
             if (!parentId) continue;
@@ -2923,12 +2914,20 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             const childUrl = `${HUBSPOT_API_BASE}${childPath}?limit=100`;
             let children: ExternalRecord[];
             try {
-                children = await this.FetchAllPagesFromURL(auth, childUrl, objConfig.pkField, ctx.ObjectName, warnings);
+                children = await this.FetchAllPagesFromURL(auth, childUrl, objConfig.pkField, ctx.ObjectName);
+                objectAnswered = true;
             } catch (err) {
-                const parentIsGone = err instanceof HubSpotFetchError && err.Status === 404 && err.code === 'OBJECT_UNAVAILABLE';
-                if (!parentIsGone) throw err;
-                missingParents.push(parentId);
-                continue;
+                // A refusal of one parent's first page: 404 means that parent is gone. Anything else says
+                // the object is unavailable only as long as no other parent has answered for it.
+                const refused = err instanceof HubSpotFetchError && err.code === 'OBJECT_UNAVAILABLE';
+                if (refused && err.Status === 404) {
+                    missingParents.push(parentId);
+                    continue;
+                }
+                if (refused && objectAnswered) {
+                    throw new HubSpotFetchError(`[HubSpot] Fetch for ${ctx.ObjectName} failed for one '${parentConfig.name}' parent: ${err.message}`, err.Status);
+                }
+                throw err;
             }
 
             // Tag each child with its parent ID so the record is traceable
@@ -2941,6 +2940,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         if (missingParents.length === parentRecords.length) {
             throw this.ObjectUnavailable(ctx.ObjectName, `HubSpot answered HTTP 404 for all ${parentRecords.length} '${parentConfig.name}' parent(s)`);
         }
+        const warnings: FetchWarning[] = [];
         if (missingParents.length > 0) {
             warnings.push({
                 Code: 'PARENT_NOT_FOUND',
@@ -3029,8 +3029,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         this.AssertFetchSucceeded(response, ctx.ObjectName, !ctx.CurrentCursor);
 
-        const warnings: FetchWarning[] = [];
-        const results = this.ReadNonCRMResults(response, ctx.ObjectName, !ctx.CurrentCursor, warnings);
+        const results = this.RequireNonCRMResults(response, ctx.ObjectName);
         const body = response.Body as Record<string, unknown>;
 
         // Build ExternalRecords
@@ -3091,7 +3090,6 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             HasMore: !!nextCursor,
             NextCursor: nextCursor,
             NewWatermarkValue: newWatermark,
-            Warnings: warnings,
         };
     }
 
@@ -3176,10 +3174,10 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const progress: HubSpotScanCursor = {
             Phase: 'live',
             Position: position,
-            Ceiling: cursor.Ceiling ?? this.WatermarkCeiling(response),
-            Latest: this.LaterDate(cursor.Latest, this.FindLatestDate(records, dateField)),
+            Watermark: cursor.Watermark ?? this.WatermarkOfScan(response),
         };
-        if (this.NextAfter(response) != null) {
+        // As in FetchNonCRMChanges, a page token on an empty page is not a next page.
+        if (records.length > 0 && this.NextAfter(response) != null) {
             return { Records: records, HasMore: true, NextCursor: JSON.stringify(progress) };
         }
         if (await this.AppliesDeletes(ctx)) {
@@ -3196,10 +3194,11 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * HubSpot never returns archived records from search, so this reads the list endpoint. That
      * endpoint has no date filter: every archived record HubSpot still holds is paged through, and
      * older ones are dropped here. Pages with nothing new are passed over inside one call, because the
-     * engine reports a run of empty batches as a pagination bug.
+     * engine warns about a possible pagination bug after a few empty batches in a row.
      *
-     * An object type with no archived listing (a 4xx rejection of the first page) still syncs its live
-     * records. The run then carries a warning that deletes are not detected for it.
+     * An object type with no archived listing (HTTP 400, 404 or 405 for the first page) still syncs its
+     * live records. The run then carries a warning that deletes are not detected for it. A 403 is an
+     * error instead: it can be fixed in HubSpot, and finishing the scan would lose the deletes until then.
      */
     private async FetchArchivedChanges(ctx: FetchContext, watermark: string, cursor: HubSpotScanCursor): Promise<FetchBatchResult> {
         const auth = await this.Authenticate(ctx.CompanyIntegration as MJCompanyIntegrationEntity, ctx.ContextUser as UserInfo);
@@ -3212,7 +3211,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         do {
             const url = position ? `${baseUrl}&after=${encodeURIComponent(position)}` : baseUrl;
             const response = await this.MakeHTTPRequest(auth, url, 'GET', this.BuildHeaders(auth));
-            if (!position && [400, 403, 404, 405].includes(response.Status)) {
+            if (!position && [400, 404, 405].includes(response.Status)) {
                 return this.WithoutDeleteDetection(ctx.ObjectName, response.Status, this.FinalWatermark(watermark, cursor));
             }
             this.AssertFetchSucceeded(response, ctx.ObjectName, false);
@@ -3275,34 +3274,26 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         return last;
     }
 
-    /** The latest watermark a scan may report, taken from HubSpot's own clock when it sends one. */
-    private WatermarkCeiling(firstResponse: RESTResponse): string {
+    /** The watermark a scan earns by finishing, taken from HubSpot's own clock when it sends one. */
+    private WatermarkOfScan(firstResponse: RESTResponse): string {
         const serverTime = Date.parse(firstResponse.Headers['date'] ?? '');
         return new Date((Number.isNaN(serverTime) ? Date.now() : serverTime) - SEARCH_INDEX_LAG_MS).toISOString();
     }
 
-    /** The watermark for a finished scan, or undefined to keep the current one. It never moves back. */
+    /** The watermark to report for a finished scan, or undefined to keep the current one. It never moves back. */
     private FinalWatermark(current: string, scan: HubSpotScanCursor): string | undefined {
-        if (!scan.Latest || !scan.Ceiling) return undefined;
-        const candidate = scan.Latest < scan.Ceiling ? scan.Latest : scan.Ceiling;
-        return Date.parse(candidate) > Date.parse(current) ? candidate : undefined;
-    }
-
-    /** The later of two optional `toISOString()` dates, which order correctly as text. */
-    private LaterDate(a: string | undefined, b: string | undefined): string | undefined {
-        if (!a || !b) return a ?? b;
-        return a > b ? a : b;
+        return scan.Watermark && Date.parse(scan.Watermark) > Date.parse(current) ? scan.Watermark : undefined;
     }
 
     /**
-     * Whether any enabled map of this object acts on deletes. When all of them ignore deletes, reading
+     * Whether any active pull map of this object acts on deletes. When all of them ignore deletes, reading
      * the archived records is wasted requests, and the engine counts each one as a failed record.
      */
     private async AppliesDeletes(ctx: FetchContext): Promise<boolean> {
         const objectName = ctx.ObjectName.replace(/'/g, "''");
         const maps = await new RunView().RunView<{ DeleteBehavior: string }>({
             EntityName: 'MJ: Company Integration Entity Maps',
-            ExtraFilter: `ExternalObjectName='${objectName}' AND SyncEnabled=1 AND Status='Active' AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
+            ExtraFilter: `ExternalObjectName='${objectName}' AND SyncEnabled=1 AND Status='Active' AND SyncDirection<>'Push' AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
             Fields: ['DeleteBehavior'],
             ResultType: 'simple',
             // The engine reads its maps live; a cached answer here could disagree with the one it acts on.
@@ -3334,16 +3325,8 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Fetches association records in batches by iterating over synced parent (from-side)
-     * objects and calling HubSpot's v4 per-object associations endpoint.
-     *
-     * Uses ctx.CurrentOffset to track parent position across batch calls, so the engine
-     * can page through all parents without truncating records.
-     */
-    /**
-     * Fetches association records using the HubSpot v4 batch/read endpoint.
-     * Batches up to 100 parent IDs per request instead of one GET per parent,
-     * reducing API calls from O(n) to O(n/100).
+     * Fetches association records with the HubSpot v4 batch/read endpoint, for up to 100 synced parent
+     * (from-side) records per call. The cursor is the last parent id read.
      */
     private async FetchAssociationChanges(
         ctx: FetchContext,
@@ -3371,16 +3354,15 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const leftFieldName = `${singularize(fromType)}_id`;
         const rightFieldName = `${singularize(toType)}_id`;
 
+        const isFirstBatch = !ctx.CurrentCursor;
         const parentIDs = await this.LoadAssociationParentIDs(fromType, ctx);
-        const parentOffset = ctx.CurrentOffset ?? 0;
-        const BATCH_LIMIT = 100; // HubSpot v4 batch/read max inputs per request
 
         // Zero parents on the FIRST page = the silent-empty case for a second-layer object: there is
         // no parent `fromType` data in MJ to read associations from (parent not synced/mapped, or its
         // entity-map disabled, or DAG ordered this before its parent). Surface it as a structured
         // FetchWarning so the engine records it in the run artifact (visible over GraphQL) instead
         // of a quiet zero-record "success". Subsequent pages legitimately exhaust to 0 — not flagged.
-        if (parentOffset === 0 && parentIDs.length === 0) {
+        if (isFirstBatch && parentIDs.length === 0) {
             console.warn(`[HubSpot] Association '${obj.Name}': 0 parent ${fromType} records in MJ — nothing to associate.`);
             return {
                 Records: [],
@@ -3393,28 +3375,23 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             };
         }
 
-        if (parentOffset === 0) {
-            console.log(`[HubSpot] Fetching ${obj.Name}: ${parentIDs.length} parent ${fromType} via batch API (100/request)`);
-        }
-
-        const batchParentIDs = parentIDs.slice(parentOffset, parentOffset + BATCH_LIMIT);
-        if (batchParentIDs.length === 0) {
+        if (parentIDs.length === 0) {
             return { Records: [], HasMore: false };
         }
 
         const records = await this.FetchAssociationBatch(
-            auth, fromType, toType, batchParentIDs, leftFieldName, rightFieldName, ctx.ObjectName
+            auth, fromType, toType, parentIDs, leftFieldName, rightFieldName, ctx.ObjectName, isFirstBatch
         );
+        console.log(`[HubSpot] ${obj.Name}: fetched ${records.length} association records for ${parentIDs.length} ${fromType}`);
 
-        const nextOffset = parentOffset + batchParentIDs.length;
-        const hasMore = nextOffset < parentIDs.length;
-        console.log(`[HubSpot] ${obj.Name}: fetched ${records.length} association records (parents ${parentOffset}–${parentOffset + batchParentIDs.length - 1} of ${parentIDs.length})`);
-        return { Records: records, HasMore: hasMore, NextOffset: hasMore ? nextOffset : undefined };
+        const hasMore = parentIDs.length === ASSOCIATION_PARENTS_PER_BATCH;
+        return { Records: records, HasMore: hasMore, NextCursor: hasMore ? parentIDs[parentIDs.length - 1] : undefined };
     }
 
     /**
      * Calls POST /crm/v4/associations/{fromType}/{toType}/batch/read with up to 100 parent IDs.
-     * Response format: { results: [{ from: { id }, to: [{ toObjectId, associationTypes }] }] }
+     * Response format: { results: [{ from: { id }, to: [{ toObjectId, associationTypes }], paging? }] }
+     * A parent with many associations has its own `paging`, so those parents are asked again for the rest.
      */
     private async FetchAssociationBatch(
         auth: RESTAuthContext,
@@ -3423,45 +3400,45 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         parentIDs: string[],
         leftFieldName: string,
         rightFieldName: string,
-        objectName: string
+        objectName: string,
+        isFirstBatch: boolean
     ): Promise<ExternalRecord[]> {
         const headers = this.BuildHeaders(auth);
         const url = `${HUBSPOT_API_BASE}/crm/v4/associations/${fromType}/${toType}/batch/read`;
-        const body = { inputs: parentIDs.map(id => ({ id })) };
-
-        const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, body);
-        if (response.Status < 200 || response.Status >= 300) {
-            const respBody = response.Body as Record<string, unknown> | undefined;
-            const msg = respBody?.message ?? respBody?.error ?? JSON.stringify(respBody);
-            // Surface as a real error (the engine's fetch handler records it as sync.record.error in
-            // the run artifact) instead of a swallowed console.warn + empty result that reads as a
-            // successful "no associations" — a non-2xx batch/read is a failure, not absence of data.
-            throw new Error(`[HubSpot] Association batch read failed for ${objectName}: HTTP ${response.Status} — ${msg}`);
-        }
-
-        const respBody = response.Body as {
-            results?: Array<{
-                from: { id: string };
-                to: Array<{ toObjectId: number; associationTypes: Array<{ label?: string; typeId: number; category: string }> }>;
-            }>;
-        };
-
         const records: ExternalRecord[] = [];
-        for (const item of respBody.results ?? []) {
-            const parentID = item.from.id;
-            for (const assoc of item.to ?? []) {
-                const flat = this.FlattenAssociationRecord(
-                    { toObjectId: assoc.toObjectId, associationTypes: assoc.associationTypes },
-                    leftFieldName,
-                    parentID,
-                    rightFieldName
-                );
-                records.push({
-                    ExternalID: `${flat[leftFieldName]}|${flat[rightFieldName]}`,
-                    ObjectType: objectName,
-                    Fields: flat,
-                });
+        let inputs: Array<{ id: string; after?: string }> = parentIDs.map(id => ({ id }));
+        let isFirstRequest = isFirstBatch;
+
+        while (inputs.length > 0) {
+            const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, { inputs });
+            this.AssertFetchSucceeded(response, objectName, isFirstRequest);
+            isFirstRequest = false;
+
+            const unfinished: typeof inputs = [];
+            for (const item of this.RequireResults(response, objectName) as unknown as HubSpotAssociationResult[]) {
+                const parentID = item.from.id;
+                for (const assoc of item.to ?? []) {
+                    const flat = this.FlattenAssociationRecord(
+                        { toObjectId: assoc.toObjectId, associationTypes: assoc.associationTypes },
+                        leftFieldName,
+                        parentID,
+                        rightFieldName
+                    );
+                    records.push({
+                        ExternalID: `${flat[leftFieldName]}|${flat[rightFieldName]}`,
+                        ObjectType: objectName,
+                        Fields: flat,
+                    });
+                }
+                const after = item.paging?.next?.after;
+                if (after != null) unfinished.push({ id: parentID, after });
             }
+
+            const stuck = unfinished.find(u => inputs.some(i => i.id === u.id && i.after === u.after));
+            if (stuck) {
+                throw new Error(`[HubSpot] ${objectName}: the associations of ${fromType} ${stuck.id} returned the same page token twice ('${stuck.after}'), so the scan cannot advance`);
+            }
+            inputs = unfinished;
         }
         return records;
     }
@@ -3496,18 +3473,20 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Loads hs_object_id values for all synced records of a given HubSpot object type
-     * by finding its entity map and querying the local MJ entity.
+     * Loads the next hs_object_id values, in id order, of the synced records of a HubSpot object type
+     * by finding its entity map and querying the local MJ entity. The explicit MaxRows matters: without
+     * one, RunView stops at the entity's UserViewMaxRows (1,000 by default) and says nothing about it.
      */
     private async LoadAssociationParentIDs(fromType: string, ctx: FetchContext): Promise<string[]> {
         const rv = new RunView();
 
         const entityMapResult = await rv.RunView<{ Entity: string }>({
             EntityName: 'MJ: Company Integration Entity Maps',
-            ExtraFilter: `ExternalObjectName='${fromType}' AND SyncEnabled=1 AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
+            ExtraFilter: `ExternalObjectName='${fromType}' AND SyncEnabled=1 AND Status='Active' AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
             Fields: ['Entity'],
             MaxRows: 1,
             ResultType: 'simple',
+            BypassCache: true,
         }, ctx.ContextUser);
 
         if (!entityMapResult.Success) {
@@ -3521,16 +3500,19 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const entityName = entityMapResult.Results[0].Entity;
         const idsResult = await rv.RunView<{ hs_object_id: string }>({
             EntityName: entityName,
+            ExtraFilter: ctx.CurrentCursor ? `hs_object_id > '${ctx.CurrentCursor.replace(/'/g, "''")}'` : 'hs_object_id IS NOT NULL',
+            OrderBy: 'hs_object_id',
+            MaxRows: ASSOCIATION_PARENTS_PER_BATCH,
             Fields: ['hs_object_id'],
             ResultType: 'simple',
+            BypassCache: true,
         }, ctx.ContextUser);
 
         if (!idsResult.Success) {
             throw new Error(`[HubSpot] Could not read the synced ${fromType} ids from '${entityName}': ${idsResult.ErrorMessage}`);
         }
-        return idsResult.Results
-            .map(r => String(r['hs_object_id']))
-            .filter(id => id && id !== 'undefined' && id !== 'null');
+        // Not filtered here: the caller reads a page shorter than MaxRows as the last one.
+        return idsResult.Results.map(r => String(r.hs_object_id));
     }
 
     // ─── URL helpers ─────────────────────────────────────────────────

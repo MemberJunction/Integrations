@@ -34,6 +34,8 @@ interface SearchBody {
     sorts?: Array<{ propertyName: string; direction: string }>;
     after?: string;
     limit?: number;
+    /** The parents of a v4 association batch read. */
+    inputs?: Array<{ id: string; after?: string }>;
 }
 
 const reply = (Status: number, Body: unknown): RESTResponse => ({ Status, Body, Headers: {} });
@@ -142,6 +144,7 @@ async function scan(connector: HubSpotConnector, objectName: string, watermark: 
     const warnings: string[] = [];
     let largest = 0;
     let cursor: string | undefined;
+    let offset: number | undefined;
     for (let page = 0; page < 5_000; page++) {
         const ctx = {
             CompanyIntegration: { ID: 'ci-1', IntegrationID: 'int-1' },
@@ -150,6 +153,7 @@ async function scan(connector: HubSpotConnector, objectName: string, watermark: 
             WatermarkValue: watermark,
             BatchSize: 100,
             CurrentCursor: cursor,
+            CurrentOffset: offset,
         } as unknown as FetchContext;
         const batch = await connector.FetchChanges(ctx);
         for (const r of batch.Records) records.push(r);
@@ -157,6 +161,7 @@ async function scan(connector: HubSpotConnector, objectName: string, watermark: 
         largest = Math.max(largest, batch.Records.length);
         if (!batch.HasMore) return { Records: records, Last: batch, Warnings: warnings, LargestBatch: largest, Batches: page + 1 };
         cursor = batch.NextCursor;
+        offset = batch.NextOffset;
     }
     throw new Error('runaway pagination loop');
 }
@@ -182,6 +187,32 @@ function stubRunView(result: { Success: boolean; ErrorMessage?: string; Results:
     vi.spyOn(RunView.prototype, 'RunView').mockResolvedValue(result as unknown as Awaited<ReturnType<RunView['RunView']>>);
 }
 
+/**
+ * MJ holding `count` synced contacts, with the two RunView behaviours that can hide rows: an entity is
+ * capped at 1,000 rows (CodeGen's default UserViewMaxRows) unless the caller says otherwise, and a
+ * cached answer can be out of date.
+ */
+function stubSyncedParents(count: number): void {
+    const ids = Array.from({ length: count }, (_, i) => String(10_000_000 + i));
+    vi.spyOn(RunView.prototype, 'RunView').mockImplementation(async params => {
+        const isMapRead = params.EntityName === 'MJ: Company Integration Entity Maps';
+        const after = /hs_object_id > '(\d+)'/.exec(String(params.ExtraFilter ?? ''))?.[1];
+        const remaining = after ? ids.filter(id => id > after) : ids;
+        const cap = params.MaxRows ?? (params.IgnoreMaxRows ? remaining.length : 1_000);
+        const rows = isMapRead ? [{ Entity: 'Contacts' }] : params.BypassCache ? remaining.slice(0, cap).map(id => ({ hs_object_id: id })) : [];
+        return { Success: true, Results: rows } as unknown as Awaited<ReturnType<RunView['RunView']>>;
+    });
+}
+
+/** Answers v4 association reads with one company per contact. */
+function associationPortal(): PortalHubSpot {
+    const portal = new PortalHubSpot();
+    portal.Category = 'Association';
+    portal.APIPath = '/crm/v4/associations/contacts/companies';
+    portal.Intercept = ({ body }) => reply(207, { results: (body?.inputs ?? []).map(i => ({ from: { id: i.id }, to: [{ toObjectId: 1, associationTypes: [] }] })) });
+    return portal;
+}
+
 beforeEach(() => { stubDeleteBehavior('SoftDelete'); }); // the database default
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -197,10 +228,17 @@ const FETCH_PATHS: Array<{ name: string; objectName: string; watermark: string |
         name: 'parent fan-out', objectName: 'deal_pipeline_stages', watermark: null,
         setup: c => { c.Intercept = () => reply(200, { results: [{ id: 'p1' }] }); },
     },
+    {
+        name: 'association batch read', objectName: 'contact_companies', watermark: null,
+        setup: c => {
+            stubSyncedParents(250);
+            Object.assign(c, { Category: 'Association', APIPath: '/crm/v4/associations/contacts/companies', Intercept: associationPortal().Intercept });
+        },
+    },
 ];
 
 describe('HubSpot fetch completeness (#543)', () => {
-    describe.each(FETCH_PATHS)('$name', ({ objectName, watermark, setup }) => {
+    describe.each(FETCH_PATHS)('$name', ({ name, objectName, watermark, setup }) => {
         function portalFailingOn(requestIndex: number, response: RESTResponse): PortalHubSpot {
             const portal = new PortalHubSpot();
             setup(portal);
@@ -219,6 +257,8 @@ describe('HubSpot fetch completeness (#543)', () => {
         it.each([400, 401, 403, 500, 502, 503, 504])('HTTP %i after the first request is an error, not the end of the data', async status => {
             const err = await scanError(portalFailingOn(1, failure(status)), objectName, watermark);
             expect(err.message).toContain(`HTTP ${status}`);
+            // The object has already answered, so it is available. (In a fan-out only its parent list has.)
+            if (name !== 'parent fan-out') expect(err.code).toBeUndefined();
         });
 
         it.each([403, 404])('HTTP %i on the first request says the account cannot serve the object', async status => {
@@ -248,10 +288,10 @@ describe('HubSpot fetch completeness (#543)', () => {
             expect(portal.Requests).toHaveLength(0);
         });
 
-        it('a first response in an unfamiliar shape is reported instead of read as "no records"', async () => {
+        it('a 200 in an unfamiliar shape is an error, so the engine does not record an empty object as synced', async () => {
             const portal = new PortalHubSpot();
             portal.Intercept = () => reply(200, { portalId: 1, timeZone: 'UTC' });
-            expect((await scan(portal, 'account_info', null)).Warnings).toEqual(['UNRECOGNIZED_RESPONSE']);
+            expect((await scanError(portal, 'account_info', null)).message).toContain('portalId');
         });
 
         it('a failed read of the parent ids in MJ is an error, not "no associations"', async () => {
@@ -281,6 +321,51 @@ describe('HubSpot fetch completeness (#543)', () => {
             portal.Intercept = ({ url }) => (url.pathname.endsWith('/pipelines/deals') ? reply(200, { results: [{ id: 'p1' }, { id: 'p2' }] }) : failure(404));
             const err = await scanError(portal, 'deal_pipeline_stages', null);
             expect(err.code).toBe('OBJECT_UNAVAILABLE');
+        });
+
+        it.each([
+            ['HTTP 403', failure(403)],
+            ['a 200 without a record list', reply(200, { status: 'error', message: 'portal said 200' })],
+        ])('%s for one parent, after another one answered, is an error', async (_name, response) => {
+            const portal = new PortalHubSpot();
+            portal.Intercept = ({ url }) => {
+                if (url.pathname.endsWith('/pipelines/deals')) return reply(200, { results: [{ id: 'p1' }, { id: 'p2' }] });
+                return url.pathname.includes('/p2/') ? response : reply(200, { results: [{ id: 's1' }] });
+            };
+            expect((await scanError(portal, 'deal_pipeline_stages', null)).code).toBeUndefined();
+        });
+    });
+
+    describe('associations', () => {
+        it('reads them for every synced parent, not for the first 1,000', async () => {
+            stubSyncedParents(2_500);
+            const parents = (await scan(associationPortal(), 'contact_companies', null)).Records.map(r => r.Fields['contact_id']);
+            expect(new Set(parents).size).toBe(2_500);
+            expect(parents).toHaveLength(2_500);
+        });
+
+        it('follows the further pages of a parent that has many', async () => {
+            stubSyncedParents(2);
+            const portal = associationPortal();
+            portal.Intercept = ({ body }) => reply(200, {
+                results: (body?.inputs ?? []).map(i => ({
+                    from: { id: i.id },
+                    to: [{ toObjectId: i.after ? 2 : 1, associationTypes: [] }],
+                    ...(i.after || i.id !== '10000000' ? {} : { paging: { next: { after: 'more' } } }),
+                })),
+            });
+            const ids = (await scan(portal, 'contact_companies', null)).Records.map(r => r.ExternalID);
+            expect(ids.sort()).toEqual(['10000000|1', '10000000|2', '10000001|1']);
+        });
+
+        it('stops if a parent keeps handing back the same page token', async () => {
+            stubSyncedParents(1);
+            const portal = associationPortal();
+            portal.Intercept = ({ body }) => {
+                if (portal.Requests.length > 20) throw new Error('runaway association paging');
+                return reply(200, { results: (body?.inputs ?? []).map(i => ({ from: { id: i.id }, to: [], paging: { next: { after: 'same' } } })) });
+            };
+            expect((await scanError(portal, 'contact_companies', null)).message).toContain("'same'");
         });
     });
 
@@ -322,23 +407,35 @@ describe('HubSpot fetch completeness (#543)', () => {
             const err = await scanError(portal, 'companies', WATERMARK);
             expect(err.message).toContain('25000');
         });
+
+        it('ends when an empty last page still carries a page token', async () => {
+            const portal = new PortalHubSpot();
+            portal.Intercept = ({ url }) => (url.pathname.endsWith('/search') ? reply(200, { total: 0, results: [], paging: { next: { after: '1' } } }) : undefined);
+            expect((await scan(portal, 'companies', WATERMARK)).Records).toEqual([]);
+        });
     });
 
     describe('watermark', () => {
-        it('is the latest change seen on ANY page, reported only when the whole scan is done', async () => {
+        it.each([
+            ['live changes', active(250)],
+            ['only deletes', archived(3, CHANGED_DATE)],
+            ['nothing at all', []],
+        ])('moves to just before the start of a finished scan that found %s', async (_name, records) => {
             const portal = new PortalHubSpot();
-            portal.Records = active(250);
-            portal.Records[0].modified = '2026-02-20T00:00:00.000Z'; // lowest id, so it arrives on page 1
-            const result = await scan(portal, 'companies', WATERMARK);
-            expect(result.Last.NewWatermarkValue).toBe('2026-02-20T00:00:00.000Z');
+            portal.Records = records;
+            const startedAt = Date.now();
+            const reached = Date.parse((await scan(portal, 'companies', WATERMARK)).Last.NewWatermarkValue ?? '');
+            expect(reached).toBeLessThan(startedAt);               // an edit made while scanning is read next time
+            expect(reached).toBeGreaterThan(startedAt - 3_600_000); // and the same rows are not read forever
         });
 
-        it('never passes the start of the scan, so an edit made while scanning is read next time', async () => {
+        it('uses the clock HubSpot reports, not this machine\'s', async () => {
             const portal = new PortalHubSpot();
-            const startedAt = Date.now();
-            portal.Records = [{ id: 1, modified: CHANGED_DATE }, { id: 2, modified: new Date(startedAt + 3_600_000).toISOString() }];
-            const result = await scan(portal, 'companies', WATERMARK);
-            expect(Date.parse(result.Last.NewWatermarkValue ?? '')).toBeLessThanOrEqual(startedAt);
+            portal.Intercept = ({ url }) => (url.pathname.endsWith('/search')
+                ? { ...reply(200, { total: 0, results: [] }), Headers: { date: 'Sun, 01 Mar 2026 12:00:00 GMT' } }
+                : undefined);
+            const reached = (await scan(portal, 'companies', WATERMARK)).Last.NewWatermarkValue ?? '';
+            expect(reached.startsWith('2026-03-01T11:5')).toBe(true);
         });
 
         it('never moves backwards', async () => {
@@ -402,7 +499,7 @@ describe('HubSpot fetch completeness (#543)', () => {
             expect(deletedIds(await scan(portal, 'companies', WATERMARK))).toEqual(['7']);
         });
 
-        it.each([401, 500, 502])('HTTP %i while reading deletes holds the watermark', async status => {
+        it.each([401, 403, 500, 502])('HTTP %i while reading deletes holds the watermark', async status => {
             const portal = new PortalHubSpot();
             portal.Records = active(3);
             portal.Intercept = ({ url }) => (url.searchParams.get('archived') === 'true' ? failure(status) : undefined);
@@ -415,7 +512,7 @@ describe('HubSpot fetch completeness (#543)', () => {
             portal.Intercept = ({ url }) => (url.searchParams.get('archived') === 'true' ? failure(400) : undefined);
             const result = await scan(portal, 'companies', WATERMARK);
             expect(result.Warnings).toContain('DELETE_DETECTION_UNAVAILABLE');
-            expect(result.Last.NewWatermarkValue).toBe(CHANGED_DATE);
+            expect(result.Last.NewWatermarkValue).toBeDefined();
         });
 
         it('an unreadable delete behavior is an error, not "deletes do not matter"', async () => {
@@ -430,14 +527,15 @@ describe('HubSpot fetch completeness (#543)', () => {
             const result = await scan(portal, 'companies', WATERMARK);
             expect(deletedIds(result)).toEqual([]);
             expect(portal.Requests.some(r => r.url.searchParams.has('archived'))).toBe(false);
-            expect(result.Last.NewWatermarkValue).toBe(CHANGED_DATE);
+            expect(result.Last.NewWatermarkValue).toBeDefined();
         });
 
         it('reads the delete setting the way the engine does: live, and from active maps only', async () => {
             // The engine bypasses the cache here. A cached answer made the two disagree right after the
             // setting changed: deletes were emitted for a DoNothing map, and the engine failed the run.
             vi.spyOn(RunView.prototype, 'RunView').mockImplementation(async params => {
-                const sameAsEngine = params.BypassCache === true && String(params.ExtraFilter).includes("Status='Active'");
+                const sameAsEngine = params.BypassCache === true && String(params.ExtraFilter).includes("Status='Active'")
+                    && String(params.ExtraFilter).includes("SyncDirection<>'Push'"); // a push map never applies a pulled delete
                 return { Success: true, Results: [{ DeleteBehavior: sameAsEngine ? 'DoNothing' : 'SoftDelete' }] } as unknown as Awaited<ReturnType<RunView['RunView']>>;
             });
             const portal = new PortalHubSpot();
