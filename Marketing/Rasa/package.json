@@ -1,6 +1,6 @@
 {
   "name": "@memberjunction/connector-rasa-io",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "private": false,
   "description": "MemberJunction rasa.io connector (v2 API) — 25 objects: contacts, lists, newsletters, blasts, sequences, segments and subscription types, plus engagement events and per-contact topics.",
   "type": "module",
