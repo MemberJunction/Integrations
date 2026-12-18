@@ -3302,9 +3302,11 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const objectName = ctx.ObjectName.replace(/'/g, "''");
         const maps = await new RunView().RunView<{ DeleteBehavior: string }>({
             EntityName: 'MJ: Company Integration Entity Maps',
-            ExtraFilter: `ExternalObjectName='${objectName}' AND SyncEnabled=1 AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
+            ExtraFilter: `ExternalObjectName='${objectName}' AND SyncEnabled=1 AND Status='Active' AND CompanyIntegrationID='${ctx.CompanyIntegration.ID}'`,
             Fields: ['DeleteBehavior'],
             ResultType: 'simple',
+            // The engine reads its maps live; a cached answer here could disagree with the one it acts on.
+            BypassCache: true,
         }, ctx.ContextUser);
         if (!maps.Success) {
             throw new Error(`[HubSpot] Could not read the delete behavior of ${ctx.ObjectName}: ${maps.ErrorMessage}`);

@@ -432,5 +432,17 @@ describe('HubSpot fetch completeness (#543)', () => {
             expect(portal.Requests.some(r => r.url.searchParams.has('archived'))).toBe(false);
             expect(result.Last.NewWatermarkValue).toBe(CHANGED_DATE);
         });
+
+        it('reads the delete setting the way the engine does: live, and from active maps only', async () => {
+            // The engine bypasses the cache here. A cached answer made the two disagree right after the
+            // setting changed: deletes were emitted for a DoNothing map, and the engine failed the run.
+            vi.spyOn(RunView.prototype, 'RunView').mockImplementation(async params => {
+                const sameAsEngine = params.BypassCache === true && String(params.ExtraFilter).includes("Status='Active'");
+                return { Success: true, Results: [{ DeleteBehavior: sameAsEngine ? 'DoNothing' : 'SoftDelete' }] } as unknown as Awaited<ReturnType<RunView['RunView']>>;
+            });
+            const portal = new PortalHubSpot();
+            portal.Records = [...active(3), ...archived(2, CHANGED_DATE, 10)];
+            expect(deletedIds(await scan(portal, 'companies', WATERMARK))).toEqual([]);
+        });
     });
 });
