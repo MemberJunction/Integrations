@@ -32,10 +32,9 @@ const ALLOWED = {
   'CRM/NeonCRM/src/NeonCRMConnector.ts': { uses: 2, bound: ONE_PAGE },
   'Events/OpenWater/src/OpenWaterConnector.ts': { uses: 1, bound: ONE_PAGE },
   'Events/Spektrix/src/SpektrixConnector.ts': { uses: 3, bound: 'configured expand names, and warnings' },
-  'Finance/Adaptive/src/AdaptiveConnector.ts': { uses: 3, bound: 'discovery samples, and the child accounts of one account' },
+  'Finance/Adaptive/src/AdaptiveConnector.ts': { uses: 1, bound: 'the child accounts of one account' },
   'LMS/PathLMS/src/PathLMSConnector.ts': { uses: 1, bound: 'the children of one node in one page' },
   'LMS/Reach360/src/Reach360Connector.ts': { uses: 1, bound: ONE_PAGE },
-  'LMS/Totara/src/TotaraConnector.ts': { uses: 3, bound: 'the records of one web-service response' },
   'Marketing/Informz/src/InformzConnector.ts': { uses: 2, bound: 'one capped date window, and field names' },
   'Marketing/Rasa/src/RasaConnector.ts': { uses: 1, bound: 'the nested values of one record' },
   'Platform/WordPress/src/WordPressConnector.ts': { uses: 1, bound: 'warnings for one fetch' },
@@ -58,7 +57,9 @@ const unseen = new Set(Object.keys(ALLOWED));
 for (const file of findSources(ROOT)) {
   const rel = relative(ROOT, file).split('\\').join('/');
   const src = readFileSync(file, 'utf-8');
-  const lines = [...src.matchAll(SPREAD_INTO_PUSH)].map((m) => src.slice(0, m.index).split('\n').length);
+  const lines = [...src.matchAll(SPREAD_INTO_PUSH)]
+    .filter((m) => !/^\s*(?:\/\/|\*|\/\*)/.test(src.slice(src.lastIndexOf('\n', m.index) + 1, m.index)))
+    .map((m) => src.slice(0, m.index).split('\n').length);
   const allowed = ALLOWED[rel]?.uses ?? 0;
   if (lines.length > 0) unseen.delete(rel);
   if (lines.length > allowed) {

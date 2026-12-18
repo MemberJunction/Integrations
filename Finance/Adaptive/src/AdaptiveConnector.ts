@@ -478,7 +478,7 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
             }
 
             if (ctx.IsDiscoverySample) {
-                collected.push(...sliceRecords);
+                for (const record of sliceRecords) collected.push(record);
                 if (accountBatchIndex + 1 < accountBatches.length) {
                     accountBatchIndex += 1;
                 } else {
@@ -713,7 +713,7 @@ export class AdaptiveConnector extends BaseIntegrationConnector {
             }
 
             if (ctx.IsDiscoverySample) {
-                collected.push(...sliceRecords);
+                for (const record of sliceRecords) collected.push(record);
                 versionIndex += 1;
                 rowOffset = 0;
                 if (
