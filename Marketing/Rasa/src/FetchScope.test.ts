@@ -148,12 +148,12 @@ describe('nested collections carry their parent key', () => {
             metadata: { next_link: '' },
             results: [
                 {
-                    person_id: 'c1',
+                    contact_id: 'c1',
                     effective_date: '2026-11-16',
                     topics: [{ topic: 'Advocacy', num_clicks: 3, weight: 0.75 }, { topic: 'Events', num_clicks: 1, weight: 0.25 }],
                     categories: [{ topic: 'Policy', num_clicks: 3, weight: 1 }],
                 },
-                { person_id: 'c2', effective_date: '2026-11-16', topics: [], categories: [] },
+                { contact_id: 'c2', effective_date: '2026-11-16', topics: [], categories: [] },
             ],
         };
         expect(c.NormalizeResponse(body, null)).toEqual([
@@ -162,6 +162,38 @@ describe('nested collections carry their parent key', () => {
         ]);
         // A page of 2 clouds is counted by the clouds, not by the 2 topic rows they held.
         expect(c.ExtractPaginationInfo({ ...body, metadata: { next_link: '/x?skip=2&limit=2' } }, 'Offset', 1, 0, 2).HasMore).toBe(true);
+    });
+
+    it("keeps a topic cloud's rows on an install whose catalog still names the key person_id", () => {
+        // rasa.io renamed the clouds' person_id to contact_id; an install keeps the catalog it was set up with.
+        const older: Obj = {
+            ...identifiers,
+            ResponseDataKey: 'results[].topics',
+            Configuration: JSON.stringify({
+                parentKeyInjectionRequired: { parentObject: 'Contact', parentKeyField: 'person_id', nesting: ['topics'], childKeyField: 'contact_id', carryFields: ['effective_date'] },
+            }),
+        };
+        const body = { metadata: { next_link: '' }, results: [{ contact_id: 'c1', effective_date: '2026-12-14', topics: [{ topic: 'Events', num_clicks: 1 }] }] };
+        expect(publishedFor(older).NormalizeResponse(body, null)).toEqual([{ topic: 'Events', num_clicks: 1, effective_date: '2026-12-14', contact_id: 'c1' }]);
+    });
+
+    it("keeps a topic cloud's rows when the catalog names contact_id but the cloud still sends person_id", () => {
+        const topics = shippedObjects().find(o => o.Name === 'Newsletter Contact Topic')!;
+        const body = { metadata: { next_link: '' }, results: [{ person_id: 'c1', effective_date: '2026-11-16', topics: [{ topic: 'Events' }] }] };
+        expect(publishedFor(topics).NormalizeResponse(body, null)).toEqual([{ topic: 'Events', effective_date: '2026-11-16', contact_id: 'c1' }]);
+    });
+
+    it('warns when no parent on the page has the key, instead of returning nothing silently', () => {
+        const c = publishedFor(identifiers) as Internals & { unscopedState: { Warnings: Array<{ Code: string }> } };
+        const keyless = { metadata: { next_link: '' }, results: [{ email: 'x@example.com', identifiers: [{ system: 'crm', identifier: '1' }] }] };
+        expect(c.NormalizeResponse(keyless, null)).toEqual([]);
+        expect(c.unscopedState.Warnings.map(w => w.Code)).toContain('NESTED_PARENT_KEY_MISSING');
+    });
+
+    it('does not warn when only some parents lack the key', () => {
+        const c = publishedFor(identifiers) as Internals & { unscopedState: { Warnings: Array<{ Code: string }> } };
+        c.NormalizeResponse(page, null);
+        expect(c.unscopedState.Warnings.map(w => w.Code)).not.toContain('NESTED_PARENT_KEY_MISSING');
     });
 
     it('pages by the parents, not the children', () => {

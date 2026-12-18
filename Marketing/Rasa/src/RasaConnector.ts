@@ -107,6 +107,11 @@ const RASA_PARENTS_PER_CALL = 10;
 
 /** Default width, in days, of one window on a windowed event feed (see {@link WATERMARK_UPPER_BOUND_PARAM}). */
 const RASA_HISTORY_WINDOW_DAYS = 90;
+/**
+ * Names rasa.io has used before for a parent key, by current name. A topic cloud's contact key was
+ * `person_id` until December 2026 and is `contact_id` now; a parent carrying either is keyed.
+ */
+const RASA_FORMER_KEY_NAMES: Record<string, string[]> = { contact_id: ['person_id'] };
 
 /**
  * The upper-bound partner of a lower-bound watermark param, where rasa.io's v2 spec declares one. Only
@@ -293,6 +298,10 @@ interface RasaFetchState {
     Window: { Since: string; Before: string | null } | null;
     /** The `limit` the last page request asked for (see {@link RasaConnector.ExtractPaginationInfo}). */
     RequestedLimit: number | null;
+    /** The numeric `skip` the last page request sent (0 on the first page, null when it sent a cursor). */
+    RequestedOffset: number | null;
+    /** A nested collection's last page, paged by its parents (see {@link RasaConnector.FetchNestedPage}). */
+    NestedPage: PaginationState | null;
 }
 
 /** How a parent-scoped object reaches its parents (`/v2/insights/newsletter/{id}/actions` → Newsletter). */
@@ -381,7 +390,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     private static NewFetchState(settings: RasaConnectionSettings): RasaFetchState {
         return {
             Response: null, Watermark: null, Warnings: [], Settings: settings,
-            ObjectView: null, ParentKey: null, Window: null, RequestedLimit: null,
+            ObjectView: null, ParentKey: null, Window: null, RequestedLimit: null, RequestedOffset: null, NestedPage: null,
         };
     }
 
@@ -415,6 +424,9 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
 
     /** Running max of the watermark FIELD across the batches of one object's sync pass. */
     private readonly watermarkHighWater = new Map<string, string>();
+
+    /** Objects that raised NESTED_PARENT_KEY_MISSING in this sync pass, so it is raised once per pass. */
+    private readonly nestedKeyWarned = new Set<string>();
 
     /** Integration ID observed on the last operation — lets `StableOrderingKey(name)` reach the cache. */
     private lastIntegrationID: string | null = null;
@@ -754,7 +766,13 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         const ctx = this.responseCtx;
         let records: Record<string, unknown>[];
         if (ctx?.NestedChild) {
-            records = this.ExtractNestedChildren(rawBody, ctx.NestedChild);
+            records = this.ExtractNestedChildren(rawBody, ctx.NestedChild, ctx.ObjectName);
+            const state = this.fetchState;
+            // Only a page that was asked for has paging. An object without pagination is read once
+            // (the base's single-page read never builds a paged URL), so its next_link means nothing.
+            if (state.RequestedLimit !== null) {
+                state.NestedPage = this.ExtractPaginationInfo(rawBody, 'Offset', 1, state.RequestedOffset ?? 0, state.RequestedLimit);
+            }
         } else {
             records = this.ExtractByPath(rawBody, ctx ? ctx.DataPath : responseDataKey);
             if (ctx && !ctx.UnwrapDeclared) this.FlagUndeclaredEnvelope(ctx.ObjectName, records);
@@ -777,20 +795,65 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
      * Flattens a collection nested in its parent's records, stamping each child with its parent's key
      * (`results[].identifiers` → each identifier gets the contact's `id` as `contact_id`). A plain
      * `ExtractByPath` over the composed path drops the parent, leaving rows that can't be joined back. A
-     * parent without a key contributes no rows: a child keyed to nothing is the defect this avoids.
+     * parent without a key contributes no rows: a child keyed to nothing is the defect this avoids. When
+     * every parent on a page lacks the key, the page would silently yield nothing, so that is raised as
+     * NESTED_PARENT_KEY_MISSING.
      */
-    private ExtractNestedChildren(rawBody: unknown, nested: RasaNestedChild): Record<string, unknown>[] {
+    private ExtractNestedChildren(rawBody: unknown, nested: RasaNestedChild, objectName: string): Record<string, unknown>[] {
         const children: Record<string, unknown>[] = [];
+        let parents = 0;
+        let keyless = 0;
         for (const parent of this.ExtractByPath(rawBody, nested.ParentPath)) {
-            const key = parent[nested.ParentKeyField];
-            if (key == null || key === '') continue;
+            parents++;
+            const key = this.NestedParentKey(parent, nested);
+            if (key == null) {
+                keyless++;
+                continue;
+            }
             const carried: Record<string, unknown> = {};
             for (const field of nested.CarryFields) carried[field] = parent[field];
             for (const child of this.ExtractByPath(parent, nested.ChildPath)) {
                 children.push({ ...child, ...carried, [nested.ChildKeyField]: key });
             }
         }
+        if (parents > 0 && keyless === parents) this.WarnNestedKeyMissing(objectName, nested, parents);
         return children;
+    }
+
+    /**
+     * A parent's key for its nested children: the declared `ParentKeyField`, else a field named like the
+     * child's key column, else a name rasa.io used before ({@link RASA_FORMER_KEY_NAMES}). rasa.io renamed
+     * the topic clouds' `person_id` to `contact_id` (seen 2026-12-16), and an install keeps the catalog it
+     * was set up with, so the declared name alone would leave such an install with no rows.
+     */
+    private NestedParentKey(parent: Record<string, unknown>, nested: RasaNestedChild): unknown {
+        for (const field of this.NestedKeyCandidates(nested)) {
+            const value = parent[field];
+            if (value != null && value !== '') return value;
+        }
+        return null;
+    }
+
+    /** The field names {@link NestedParentKey} tries, in order, without repeats. */
+    private NestedKeyCandidates(nested: RasaNestedChild): string[] {
+        const current = [nested.ParentKeyField, nested.ChildKeyField];
+        const former = current.flatMap(name => RASA_FORMER_KEY_NAMES[name] ?? []);
+        return [...new Set([...current, ...former])];
+    }
+
+    /** Raises NESTED_PARENT_KEY_MISSING once per object and sync pass (reset on the pass's first batch). */
+    private WarnNestedKeyMissing(objectName: string, nested: RasaNestedChild, parents: number): void {
+        if (this.nestedKeyWarned.has(objectName)) return;
+        this.nestedKeyWarned.add(objectName);
+        const tried = this.NestedKeyCandidates(nested);
+        this.pendingWarnings.push({
+            Code: 'NESTED_PARENT_KEY_MISSING',
+            Message:
+                `"${objectName}": none of the ${parents} parent records on a page has any of ${tried.map(f => `"${f}"`).join(', ')}, ` +
+                `so none of their nested rows could be keyed and none were kept. Raised once per sync. ` +
+                `The vendor may have renamed the field; check a raw response and amend parentKeyInjectionRequired.parentKeyField.`,
+            Data: { object: objectName, parentKeyField: nested.ParentKeyField, childKeyField: nested.ChildKeyField, tried, parents },
+        });
     }
 
     /**
@@ -857,8 +920,12 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         effectivePageSize?: number,
     ): string {
         const cap = obj.DefaultPageSize ?? RASA_FALLBACK_PAGE_SIZE;
-        const limit = Math.max(1, Math.min(effectivePageSize ?? cap, cap));
+        // The base caps the page at the records still missing from its batch. A nested collection's page
+        // is counted in parents, which say nothing about how many children they hold, so it asks for a full page.
+        const wanted = this.responseCtx?.NestedChild ? cap : (effectivePageSize ?? cap);
+        const limit = Math.max(1, Math.min(wanted, cap));
         this.fetchState.RequestedLimit = limit;
+        this.fetchState.RequestedOffset = cursor ? null : offset;
         const params = new URLSearchParams();
         if (cursor) params.set('skip', cursor);
         else if (offset > 0) params.set('skip', String(offset));
@@ -1014,11 +1081,12 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
             this.currentWatermark = ctx.WatermarkValue;
             if (this.IsFirstBatch(ctx)) {
                 this.watermarkHighWater.delete(ctx.ObjectName);
+                this.nestedKeyWarned.delete(ctx.ObjectName);
                 this.parentIDCache.delete(this.ParentCacheKey(ctx));
             }
 
             const scoped = this.responseCtx?.ParentScoped ? await this.FetchParentScoped(ctx, obj) : null;
-            const result = scoped?.Result ?? await super.FetchChanges(ctx);
+            const result = scoped?.Result ?? await this.FetchNestedPage(ctx);
             this.AdvanceWatermarkHighWater(ctx.ObjectName, obj, result.Records);
 
             const warnings = [...(result.Warnings ?? []), ...this.pendingWarnings];
@@ -1072,9 +1140,11 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         if (plan && !position.w) position = { ...position, w: plan.Start };
 
         const budget = Math.max(1, ctx.BatchSize ?? RASA_FALLBACK_BATCH_SIZE);
+        // A nested collection reads one page of parents per call (see FetchNestedPage).
+        const pagesPerCall = this.responseCtx?.NestedChild ? 1 : RASA_PARENTS_PER_CALL;
         const records: ExternalRecord[] = [];
         let parentsVisited = 0;
-        while (position && records.length < budget && parentsVisited < RASA_PARENTS_PER_CALL) {
+        while (position && records.length < budget && parentsVisited < pagesPerCall) {
             const index = this.ParentIndex(parentIDs, position.p);
             if (index < 0) {
                 position = this.NextWindow(position, plan, parentIDs);
@@ -1103,6 +1173,31 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
+     * The base's paged read, with a nested collection (`results[].categories`) paged by its parents.
+     *
+     * The base fills a call until it holds `BatchSize` records and ends the object at the first page
+     * that yields none. For a nested collection both count children, which say nothing about where the
+     * parents' pages end: on a live install, a page of subscribers with no categories ended the
+     * categories feed, and gathering 200 sparse categories ran past the engine's fetch timeout. So a
+     * nested collection is read one page of parents per call (`BatchSize` 1 stops the base after one
+     * page; {@link BuildPaginatedURL} still asks for a full page), and where to go next comes from that
+     * page's parent paging.
+     */
+    private async FetchNestedPage(ctx: FetchContext): Promise<FetchBatchResult> {
+        if (!this.responseCtx?.NestedChild) return super.FetchChanges(ctx);
+        const state = this.fetchState;
+        state.NestedPage = null;
+        state.RequestedLimit = null;
+        state.RequestedOffset = null;
+        const page = await super.FetchChanges({ ...ctx, BatchSize: 1 });
+        const parents = state.NestedPage as PaginationState | null;
+        if (!parents) return page;
+        return parents.HasMore
+            ? { ...page, HasMore: true, NextOffset: parents.NextOffset, NextCursor: parents.NextCursor }
+            : { ...page, HasMore: false };
+    }
+
+    /**
      * Reads one parent's pages, up to `budget` records, through the base's flat fetch: the base sees the
      * object with this parent's id already in its path, so its own paging, transport and record
      * conversion apply unchanged. Records get the parent's id in {@link NormalizeResponse}, before their
@@ -1123,7 +1218,7 @@ export class RasaConnector extends BaseRESTIntegrationConnector {
         state.ParentKey = { Field: route.KeyField, Value: parentID };
         state.Window = plan && position.w ? { Since: position.w, Before: this.WindowEnd(position.w, plan) } : null;
         try {
-            const page = await super.FetchChanges({
+            const page = await this.FetchNestedPage({
                 ...ctx,
                 BatchSize: budget,
                 CurrentPage: undefined,

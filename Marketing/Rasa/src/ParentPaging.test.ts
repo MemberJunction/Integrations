@@ -300,3 +300,128 @@ describe('parent-scoped fetch', () => {
         expect(batch.Records.map(r => r.ExternalID)).toEqual(['n1|c0', 'n1|c1']);
     });
 });
+
+describe('nested collections page by their parents', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** A fake rasa.io serving one list of parent rows, paged by skip/limit, with a next_link on every page. */
+    function parentServer(path: RegExp, parents: Array<Record<string, unknown>>) {
+        const requests: string[] = [];
+        const handler = async (_auth: unknown, url: string) => {
+            requests.push(url);
+            const u = new URL(url);
+            if (!path.test(u.pathname)) return { Status: 404, Body: { metadata: { errors: 'not found' } }, Headers: {} };
+            const skip = Number(u.searchParams.get('skip') ?? 0);
+            const limit = Number(u.searchParams.get('limit') ?? 50);
+            const next = new URL(url);
+            next.searchParams.set('skip', String(skip + limit));
+            return { Status: 200, Body: { results: parents.slice(skip, skip + limit), metadata: { next_link: next.toString() } }, Headers: {} };
+        };
+        return { requests, handler };
+    }
+
+    // Ten topic clouds, three to a page; only clouds 0 and 8 hold categories, so the middle pages yield none.
+    const clouds = Array.from({ length: 10 }, (_, i) => ({
+        contact_id: `p${i}`,
+        effective_date: '2026-12-14',
+        categories: i === 0 ? [{ topic: 'Policy' }, { topic: 'Events' }] : i === 8 ? [{ topic: 'Advocacy' }] : [],
+    }));
+
+    const categories: FakeObject = {
+        ...newsletterContact,
+        ID: 'obj-ncc',
+        Name: 'Newsletter Contact Category',
+        APIPath: '/v2/insights/newsletter/{id}/topics',
+        ResponseDataKey: 'results[].categories',
+        Configuration: JSON.stringify({
+            parentObjectName: 'Newsletter',
+            parentObjectIDFieldName: 'newsletter_id',
+            watermarkParam: null,
+            parentKeyInjectionRequired: { parentObject: 'Contact', parentKeyField: 'contact_id', nesting: ['categories'], childKeyField: 'contact_id', carryFields: ['effective_date'] },
+        }),
+    };
+
+    it('reads past pages of parents that hold no children, one page per call', async () => {
+        const server = parentServer(/^\/v2\/insights\/newsletter\/n1\/topics$/, clouds);
+        const connector = connectorFor(categories, server, ['n1']);
+        const batches = await drain(connector, categories, { batchSize: 200 });
+
+        const rows = batches.flatMap(b => b.Records.map(r => r.Fields));
+        expect(rows.map(r => r.topic)).toEqual(['Policy', 'Events', 'Advocacy']);
+        expect(rows.every(r => r.newsletter_id === 'n1' && r.effective_date === '2026-12-14')).toBe(true);
+        expect(rows.map(r => r.contact_id)).toEqual(['p0', 'p0', 'p8']);
+        // A full page of clouds each time, and one request per call.
+        expect(server.requests.map(r => new URL(r).searchParams.get('limit'))).toEqual(['3', '3', '3', '3']);
+        expect(batches).toHaveLength(4);
+    });
+
+    it('reads past a page of contacts with no identifiers on a feed that is not parent-scoped', async () => {
+        const identifiers: FakeObject = {
+            ...newsletterContact,
+            ID: 'obj-cei',
+            Name: 'Contact External Identifier',
+            APIPath: '/v2/contacts',
+            ResponseDataKey: 'results[].identifiers',
+            Configuration: JSON.stringify({
+                watermarkParam: null,
+                parentKeyInjectionRequired: { parentObject: 'Contact', parentKeyField: 'id', nesting: ['identifiers'], childKeyField: 'contact_id' },
+            }),
+        };
+        const contacts = Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, identifiers: i === 0 || i === 6 ? [{ system: 'crm', identifier: `x${i}` }] : [] }));
+        const server = parentServer(/^\/v2\/contacts$/, contacts);
+        const connector = connectorFor(identifiers, server, []);
+        const batches = await drain(connector, identifiers, { batchSize: 200 });
+
+        expect(batches.flatMap(b => b.Records.map(r => r.Fields.contact_id))).toEqual(['c0', 'c6']);
+    });
+
+    // Newsletter List and Sequence Exclude List are nested but not paginated: the base reads them once.
+    function unpaged(name: string, path: string, nesting: string, childKey: string): FakeObject {
+        return {
+            ...newsletterContact,
+            ID: `obj-${nesting}`,
+            Name: name,
+            APIPath: path,
+            ResponseDataKey: `results[].${nesting}`,
+            SupportsPagination: false,
+            Configuration: JSON.stringify({
+                watermarkParam: null,
+                parentKeyInjectionRequired: { parentObject: 'Parent', parentKeyField: 'id', nesting: [nesting], childKeyField: childKey },
+            }),
+        };
+    }
+
+    it('reads a nested object without pagination once, though the response carries a next_link', async () => {
+        const lists = unpaged('Newsletter List', '/v2/messaging/newsletter', 'lists', 'newsletter_id');
+        const newsletters = ['n1', 'n2', 'n3'].map(id => ({ id, lists: [{ list_id: `${id}-a` }, { list_id: `${id}-b` }] }));
+        const server = parentServer(/^\/v2\/messaging\/newsletter$/, newsletters);
+        const batches = await drain(connectorFor(lists, server, []), lists, { batchSize: 200 });
+
+        expect(server.requests).toHaveLength(1);
+        expect(batches).toHaveLength(1);
+        expect(batches[0].HasMore).toBe(false);
+        expect(batches[0].Records.map(r => r.Fields.list_id)).toEqual(['n1-a', 'n1-b', 'n2-a', 'n2-b', 'n3-a', 'n3-b']);
+    });
+
+    it('ends a nested object without pagination after one read even when every parent is empty', async () => {
+        const excludes = unpaged('Sequence Exclude List', '/v2/messaging/sequence', 'exclude_lists', 'sequence_id');
+        const server = parentServer(/^\/v2\/messaging\/sequence$/, [{ id: 's1', exclude_lists: [] }, { id: 's2', exclude_lists: [] }]);
+        const batches = await drain(connectorFor(excludes, server, []), excludes, { batchSize: 200 });
+
+        expect(server.requests).toHaveLength(1);
+        expect(batches.map(b => [b.Records.length, b.HasMore])).toEqual([[0, false]]);
+    });
+
+    it('raises NESTED_PARENT_KEY_MISSING once per sync, not once per page', async () => {
+        const keyless = Array.from({ length: 9 }, () => ({ effective_date: '2026-12-14', categories: [{ topic: 'Policy' }] }));
+        const server = parentServer(/^\/v2\/insights\/newsletter\/n1\/topics$/, keyless);
+        const connector = connectorFor(categories, server, ['n1']);
+        const codes = async () => (await drain(connector, categories, { batchSize: 200 }) as Array<Batch & { Warnings?: Array<{ Code: string }> }>)
+            .flatMap(b => (b.Warnings ?? []).map(w => w.Code))
+            .filter(c => c === 'NESTED_PARENT_KEY_MISSING');
+
+        expect(await codes()).toHaveLength(1);
+        // The next sync pass raises it again.
+        expect(await codes()).toHaveLength(1);
+    });
+});
