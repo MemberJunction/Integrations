@@ -608,7 +608,7 @@ export class TotaraConnector extends BaseRESTIntegrationConnector {
         const collectionKeys = this.recordCollectionKeys(obj, cfg);
         const rawRecords: Record<string, unknown>[] = [];
         for (const key of collectionKeys) {
-            rawRecords.push(...this.NormalizeResponse(response.Body, key));
+            for (const record of this.NormalizeResponse(response.Body, key)) rawRecords.push(record);
         }
 
         const pkFieldNames = this.primaryKeyFieldNames(fields);
@@ -722,7 +722,7 @@ export class TotaraConnector extends BaseRESTIntegrationConnector {
             try {
                 const resp = await timed(() => this.MakeHTTPRequest(auth, auth.Endpoint, 'POST', this.BuildHeaders(auth),
                     { WsFunction: wsFn, Params: params } as MoodleRPCRequest));
-                ids.push(...collect(resp.Body));
+                for (const id of collect(resp.Body)) ids.push(id);
             } catch {
                 // One upstream id the site will not answer for (a course whose groups the token cannot read)
                 // must not abort the enumeration — the same rule the per-parent walk already follows. The hop
@@ -1724,7 +1724,7 @@ export class TotaraConnector extends BaseRESTIntegrationConnector {
             if (!buf.Overflowed) {
                 const exploded = ExplodeCollection(records, config);
                 buf.Collapsed += exploded.ElementsCollapsed;
-                buf.Rows.push(...exploded.ChildFields);
+                for (const row of exploded.ChildFields) buf.Rows.push(row);
                 totalRows += exploded.ChildFields.length;
                 if (totalRows > TotaraConnector.DERIVED_BUFFER_MAX_ROWS) {
                     buf.Rows = [];
