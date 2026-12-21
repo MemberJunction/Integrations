@@ -524,7 +524,7 @@ describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
         expect(result.NewWatermarkValue).toBe('2026-12-16T01:00:00.000Z');
     });
 
-    it('orders initial backfill by modifiedon asc and emits NewWatermarkValue across initial and cursor pages', async () => {
+    it('does not append $orderby=modifiedon asc on initial backfill without a watermark to avoid Dataverse full-table sort timeouts', async () => {
         const connector = new DynamicsDataverseConnector();
         const calls: HeaderCall[] = [];
         const obj = {
@@ -551,7 +551,7 @@ describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
             ApiBaseUrl: `${ENV}/api/data/v9.2`,
         });
 
-        const nextLink = `${ENV}/api/data/v9.2/custom_orders?$orderby=modifiedon%20asc&$skiptoken=page2`;
+        const nextLink = `${ENV}/api/data/v9.2/custom_orders?$skiptoken=page2`;
         let callNum = 0;
         (connector as unknown as Record<string, unknown>).ExecuteOneRequest = async (
             url: string,
@@ -593,8 +593,8 @@ describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
 
         const parsed1 = new URL(calls[0]!.url);
         expect(parsed1.searchParams.get('$filter')).toBeNull();
-        expect(parsed1.searchParams.get('$orderby')).toBe('modifiedon asc');
-        expect(page1.NewWatermarkValue).toBe('2024-06-15T12:30:00.000Z');
+        expect(parsed1.searchParams.get('$orderby')).toBeNull();
+        expect(page1.NewWatermarkValue).toBeUndefined();
         expect(page1.HasMore).toBe(true);
         expect(page1.NextCursor).toBe(nextLink);
 
@@ -607,7 +607,7 @@ describe('DynamicsDataverseConnector — modifiedon incremental sync', () => {
         });
 
         expect(calls[1]!.url).toBe(nextLink);
-        expect(page2.NewWatermarkValue).toBe('2025-01-10T08:45:00.000Z');
+        expect(page2.NewWatermarkValue).toBeUndefined();
         expect(page2.HasMore).toBe(false);
     });
 });

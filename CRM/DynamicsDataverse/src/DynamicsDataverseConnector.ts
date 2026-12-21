@@ -136,7 +136,7 @@ const DEFAULT_API_VERSION = 'v9.2';
 const DEFAULT_AUTHORITY_HOST = 'https://login.microsoftonline.com';
 
 /** Default HTTP request timeout (Dataverse can be slow under load). */
-const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 180_000;
 
 /** Default retry count for retryable (429 / 503 / 504) responses. */
 const DEFAULT_MAX_RETRIES = 5;
@@ -229,7 +229,6 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     private readonly fetchScope = new AsyncLocalStorage<{
         batchSize: number | null;
         watermarkIso: string | null;
-        orderByModifiedOn: boolean;
         skipWatermarkFilter: boolean;
     } | undefined>();
 
@@ -438,8 +437,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             ? Math.floor(ctx.BatchSize)
             : null;
         const useDelta = this.ObjectUsesChangeTracking(obj) && Boolean(ctx.WatermarkValue);
-        const hasModifiedOn = !useDelta && this.ObjectHasModifiedOn(obj);
-        const watermarkIso = hasModifiedOn
+        const watermarkIso = !useDelta && this.ObjectHasModifiedOn(obj)
             ? this.ParseWatermarkTimestamp(ctx.WatermarkValue)
             : null;
 
@@ -447,7 +445,6 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
             {
                 batchSize: requestedBatch,
                 watermarkIso,
-                orderByModifiedOn: hasModifiedOn,
                 skipWatermarkFilter: Boolean(ctx.CurrentCursor),
             },
             async () => {
@@ -455,7 +452,7 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
                 return this.FetchChangesViaDelta(ctx, obj);
             }
             const result = await super.FetchChanges(ctx);
-            if (hasModifiedOn && !result.NewWatermarkValue && result.Records.length > 0) {
+            if (watermarkIso && !result.NewWatermarkValue && result.Records.length > 0) {
                 const maxModifiedOn = this.MaxModifiedOnTimestamp(result.Records);
                 if (maxModifiedOn) {
                     return { ...result, NewWatermarkValue: maxModifiedOn };
@@ -710,16 +707,15 @@ export class DynamicsDataverseConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Applies metadata default query params and, on non-cursor pages of a `modifiedon`-capable
-     * sync, appends `$orderby=modifiedon asc` (plus `$filter=modifiedon ge <watermark>` when a
-     * watermark is present).
+     * Applies metadata default query params and, on non-cursor pages of a `modifiedon` incremental
+     * sync, appends `$filter=modifiedon ge <watermark>` and `$orderby=modifiedon asc`.
      */
     protected override AppendDefaultQueryParams(url: string, obj: MJIntegrationObjectEntity): string {
         const scope = this.fetchScope.getStore();
         if (scope?.skipWatermarkFilter) return url;
         let out = super.AppendDefaultQueryParams(url, obj);
-        if ((scope?.watermarkIso || scope?.orderByModifiedOn) && !/[?&]\$?(?:skip|delta)token=/i.test(out)) {
-            out = this.AppendModifiedOnQuery(out, scope.watermarkIso ?? null);
+        if (scope?.watermarkIso && !/[?&]\$?(?:skip|delta)token=/i.test(out)) {
+            out = this.AppendModifiedOnQuery(out, scope.watermarkIso);
         }
         return out;
     }
