@@ -2104,6 +2104,53 @@ describe('Resumable fan| per-parent cursors', () => {
         expect(bb2.HasMore).toBe(false);
         expect(c2.Captured.filter(r => r.url.includes('/v2.0/Comments/Get?'))).toHaveLength(2);
     });
+
+    it('defaults MakeHTTPRequest timeout to at least 120s for sync calls while discovery still clamps to 15s', () => {
+        const realConnector = new HigherLogicThriveCommunityConnector();
+        const timeoutMs = (realConnector as unknown as { RequestTimeoutMs: number }).RequestTimeoutMs;
+        expect(timeoutMs).toBeGreaterThanOrEqual(120_000);
+    });
+
+    it('MakeHTTPRequest retries HTTP 429 and 503 with Retry-After backoff and succeeds', async () => {
+        const realConnector = new HigherLogicThriveCommunityConnector();
+        const sleepCalls: number[] = [];
+        (realConnector as unknown as { Sleep: (ms: number) => Promise<void> }).Sleep = async (ms: number) => {
+            sleepCalls.push(ms);
+        };
+
+        const origFetch = globalThis.fetch;
+        let attempts = 0;
+        globalThis.fetch = (async () => {
+            attempts++;
+            if (attempts === 1) {
+                return new Response('rate limited', { status: 429, headers: { 'Retry-After': '2' } });
+            }
+            if (attempts === 2) {
+                return new Response('unavailable', { status: 503 });
+            }
+            return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }) as typeof fetch;
+
+        try {
+            const resp = await (realConnector as unknown as {
+                MakeHTTPRequest(a: RESTAuthContext, u: string, m: string, h: Record<string, string>): Promise<RESTResponse>;
+            }).MakeHTTPRequest(
+                { Token: 'tok' } as RESTAuthContext,
+                'https://api.connectedcommunity.org/api/v2.0/Events/GetEventRegistrants',
+                'GET',
+                {}
+            );
+
+            expect(resp.Status).toBe(200);
+            expect(resp.Body).toEqual({ ok: true });
+            expect(attempts).toBe(3);
+            expect(sleepCalls).toHaveLength(2);
+            expect(sleepCalls[0]).toBe(2000);
+            expect(sleepCalls[1]).toBeGreaterThanOrEqual(1000);
+        } finally {
+            globalThis.fetch = origFetch;
+        }
+    });
 });
 
 

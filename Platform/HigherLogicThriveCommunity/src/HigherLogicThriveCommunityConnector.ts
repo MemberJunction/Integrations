@@ -200,7 +200,10 @@ const DEFAULT_MARKER_COUNT = 25; // DataFeed NumberToReturn caps at 25
 const DEFAULT_OFFSET_WINDOW = 50; // CommunityMembers StartRecord/EndRecord & Messaging firstRecord/maxRecords default window
 const DEFAULT_COLD_START_DATE = '2010-01-01';
 const DEFAULT_WINDOW_DAYS = 30;
-const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+const DEFAULT_HTTP_TIMEOUT_MS = 120_000;
+const DEFAULT_HTTP_MAX_RETRIES = 4;
+const DEFAULT_HTTP_RETRY_BASE_MS = 1_000;
+const DEFAULT_HTTP_RETRY_MAX_MS = 30_000;
 const FAN_DEFAULT_REQUEST_BUDGET = 10;
 const FAN_BATCH_TIME_BUDGET_MS = 12_000;
 const INTROSPECT_CONCURRENCY = 4;
@@ -611,7 +614,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         return headers;
     }
 
-    /** HTTP transport (fetch) with AbortController timeout. Test subclasses override this to capture requests. */
+    /** HTTP transport (fetch) with AbortController timeout and 429/503 retry backoff. Test subclasses override this to capture requests. */
     protected override async MakeHTTPRequest(
         _auth: RESTAuthContext,
         url: string,
@@ -620,34 +623,65 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         body?: unknown
     ): Promise<RESTResponse> {
         const scope = this.introspectScope.getStore();
-        let timeoutMs = this.RequestTimeoutMs;
-        if (scope) {
-            const remaining = scope.deadlineMs - Date.now();
-            if (remaining <= 0) {
-                throw new Error(`Higher Logic discovery sample deadline exceeded for ${url}`);
+        for (let attempt = 0; attempt <= DEFAULT_HTTP_MAX_RETRIES; attempt++) {
+            let timeoutMs = this.RequestTimeoutMs;
+            if (scope) {
+                const remaining = scope.deadlineMs - Date.now();
+                if (remaining <= 0) {
+                    throw new Error(`Higher Logic discovery sample deadline exceeded for ${url}`);
+                }
+                timeoutMs = Math.min(timeoutMs, remaining);
             }
-            timeoutMs = Math.min(timeoutMs, remaining);
-        }
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-            const response = await fetch(url, {
-                method,
-                headers,
-                body: body !== undefined ? JSON.stringify(body) : undefined,
-                signal: controller.signal,
-            });
-            const respHeaders: Record<string, string> = {};
-            response.headers.forEach((v, k) => { respHeaders[k.toLowerCase()] = v; });
-            const text = await response.text();
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            let status: number;
+            let respHeaders: Record<string, string>;
             let parsed: unknown = null;
-            if (text.length > 0) {
-                try { parsed = JSON.parse(text); } catch { parsed = text; }
+            try {
+                const response = await fetch(url, {
+                    method,
+                    headers,
+                    body: body !== undefined ? JSON.stringify(body) : undefined,
+                    signal: controller.signal,
+                });
+                status = response.status;
+                respHeaders = {};
+                response.headers.forEach((v, k) => { respHeaders[k.toLowerCase()] = v; });
+                const text = await response.text();
+                if (text.length > 0) {
+                    try { parsed = JSON.parse(text); } catch { parsed = text; }
+                }
+            } finally {
+                clearTimeout(timer);
             }
-            return { Status: response.status, Body: parsed, Headers: respHeaders };
-        } finally {
-            clearTimeout(timer);
+
+            if ((status === 429 || status === 503) && attempt < DEFAULT_HTTP_MAX_RETRIES) {
+                const delayMs = this.computeRetryDelayMs(respHeaders['retry-after'], attempt);
+                if (scope && scope.deadlineMs - Date.now() <= delayMs) {
+                    return { Status: status, Body: parsed, Headers: respHeaders };
+                }
+                await this.Sleep(delayMs);
+                continue;
+            }
+            return { Status: status, Body: parsed, Headers: respHeaders };
         }
+        throw new Error(`Higher Logic HTTP request exhausted retries for ${url}`);
+    }
+
+    /** Parses Retry-After header (seconds or HTTP-date) or falls back to capped exponential backoff. */
+    private computeRetryDelayMs(retryAfterHeader: string | undefined, attempt: number): number {
+        if (retryAfterHeader) {
+            const seconds = Number(retryAfterHeader.trim());
+            if (Number.isFinite(seconds) && seconds > 0) {
+                return Math.min(Math.round(seconds * 1000), DEFAULT_HTTP_RETRY_MAX_MS);
+            }
+            const dateMs = Date.parse(retryAfterHeader);
+            if (Number.isFinite(dateMs)) {
+                const delta = dateMs - Date.now();
+                if (delta > 0) return Math.min(delta, DEFAULT_HTTP_RETRY_MAX_MS);
+            }
+        }
+        return Math.min(DEFAULT_HTTP_RETRY_BASE_MS * Math.pow(2, attempt), DEFAULT_HTTP_RETRY_MAX_MS);
     }
 
     /** Injectable delay seam for metered migration pacing (`minDelayBetweenRequestsMs`). Overridden in unit tests. */
