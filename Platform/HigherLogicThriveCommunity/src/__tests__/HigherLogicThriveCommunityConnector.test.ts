@@ -1694,6 +1694,43 @@ describe('Live-verified parity fixes', () => {
             globalThis.fetch = origFetch;
         }
     });
+
+    it('DiscoverFieldsViaFetch directly bounds fan-out sampling when called by the pipeline outside IntrospectSchema', async () => {
+        const contactsIo = makeIO({
+            ID: 'io-contacts-direct',
+            Name: 'Contacts',
+            APIPath: '/v2.0/Contacts/GetMyContactsPage',
+            ResponseDataKey: 'Contacts',
+            SupportsPagination: true,
+            PaginationType: 'Cursor',
+            Configuration: JSON.stringify({ paginationDetail: { type: 'Cursor', params: ['afterContactKey', 'maxRecords'] } }),
+        });
+        c.IOFixtures.set('Contacts', contactsIo);
+        c.IOFFixtures.set('io-contacts-direct', [makeIOF({ Name: 'ContactKey', IsPrimaryKey: true })]);
+        // GetMyContactsPage returns null Contacts under IAM auth -> falls back to Communities -> GetCommunityMembers
+        c.Responses.push(ok({ Contacts: null, HasMoreContacts: false }));
+        const tenCommunities = Array.from({ length: 10 }, (_, i) => ({ CommunityKey: `comm-${i + 1}` }));
+        c.Responses.push(ok(tenCommunities));
+        for (let i = 0; i < 10; i++) {
+            c.Responses.push(ok(
+                Array.from({ length: 30 }, (_, j) => ({
+                    ContactKey: `c-${i}-${j}`,
+                    CustomOrgRole: 'Member',
+                }))
+            ));
+        }
+
+        const iamCi = {
+            IntegrationID: 'integ-1', CredentialID: null,
+            Configuration: JSON.stringify({ IAMKey: 'iam-key', IAMPassword: 'iam-pw' }),
+        } as unknown as MJCompanyIntegrationEntity;
+
+        const fields = await c.DiscoverFieldsViaFetch(iamCi, 'Contacts', user);
+        expect(fields.some(f => f.Name === 'CustomOrgRole')).toBe(true);
+        const memberCalls = c.Captured.filter(r => r.url.includes('GetCommunityMembers'));
+        expect(memberCalls.length).toBeGreaterThanOrEqual(1);
+        expect(memberCalls.length).toBeLessThanOrEqual(3);
+    });
 });
 
 

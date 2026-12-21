@@ -20,6 +20,7 @@ import {
     type FetchBatchResult,
     type FetchWarning,
     type ExternalRecord,
+    type ExternalFieldSchema,
     type RateLimitPolicy,
     type CreateRecordContext,
     type DeleteRecordContext,
@@ -451,14 +452,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
             while (nextIdx < info.Objects.length) {
                 const obj = info.Objects[nextIdx++];
                 try {
-                    const sampled = await this.introspectScope.run(
-                        {
-                            maxRecords: INTROSPECT_SAMPLE_LIMIT,
-                            maxParents: INTROSPECT_MAX_PARENTS,
-                            deadlineMs: Date.now() + INTROSPECT_OBJECT_DEADLINE_MS,
-                        },
-                        () => this.DiscoverFieldsViaFetch(companyIntegration, obj.ExternalName, contextUser)
-                    );
+                    const sampled = await this.DiscoverFieldsViaFetch(companyIntegration, obj.ExternalName, contextUser);
                     obj.Fields = mergeDeclaredWithSampledFields(obj.Fields, sampled);
                 } catch {
                     /* best-effort — a sample failure leaves the declared fields as-is */
@@ -467,6 +461,46 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         });
         await Promise.all(workers);
         return info;
+    }
+
+    /**
+     * Bounds read-path schema sampling so neither IntrospectSchema nor the
+     * connector-creation pipeline's per-object sampling pass walks every parent
+     * community/thread/event or downloads unbounded pages.
+     */
+    public override async DiscoverFieldsViaFetch(
+        companyIntegration: MJCompanyIntegrationEntity,
+        objectName: string,
+        contextUser: UserInfo,
+        opts?: {
+            TimeBudgetMs?: number;
+            BatchSize?: number;
+            MaxRecords?: number;
+            OnFallback?: (err: unknown) => void;
+        },
+    ): Promise<ExternalFieldSchema[]> {
+        const existing = this.introspectScope.getStore();
+        if (existing) {
+            return super.DiscoverFieldsViaFetch(companyIntegration, objectName, contextUser, opts);
+        }
+        const maxRecords = opts?.MaxRecords != null
+            ? Math.min(opts.MaxRecords, INTROSPECT_SAMPLE_LIMIT)
+            : INTROSPECT_SAMPLE_LIMIT;
+        const timeBudgetMs = opts?.TimeBudgetMs != null
+            ? Math.min(opts.TimeBudgetMs, INTROSPECT_OBJECT_DEADLINE_MS)
+            : INTROSPECT_OBJECT_DEADLINE_MS;
+        return this.introspectScope.run(
+            {
+                maxRecords,
+                maxParents: INTROSPECT_MAX_PARENTS,
+                deadlineMs: Date.now() + timeBudgetMs,
+            },
+            () => super.DiscoverFieldsViaFetch(companyIntegration, objectName, contextUser, {
+                ...opts,
+                MaxRecords: maxRecords,
+                TimeBudgetMs: timeBudgetMs,
+            })
+        );
     }
 
     // ── Abstract REST hooks ──────────────────────────────────────────
