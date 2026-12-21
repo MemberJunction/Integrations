@@ -201,6 +201,8 @@ const DEFAULT_OFFSET_WINDOW = 50; // CommunityMembers StartRecord/EndRecord & Me
 const DEFAULT_COLD_START_DATE = '2010-01-01';
 const DEFAULT_WINDOW_DAYS = 30;
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+const FAN_DEFAULT_REQUEST_BUDGET = 10;
+const FAN_BATCH_TIME_BUDGET_MS = 12_000;
 const INTROSPECT_CONCURRENCY = 4;
 const INTROSPECT_SAMPLE_LIMIT = 50;
 const INTROSPECT_MAX_PARENTS = 3;
@@ -368,6 +370,12 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
     private sliceCache = new Map<string, ExternalRecord[]>();
     /** Per-run parent record cache so child fan-out objects do not re-fetch parent catalogs repeatedly. */
     private parentCache = new Map<string, Record<string, unknown>[]>();
+    /** Per-run deduplication sets for resumable `fan|` cursors, keyed by `${integrationID}:${objectName}`. */
+    private fanSeenKeys = new Map<string, Set<string>>();
+    /** Per-run overflow record buffers when a single parent response exceeds `BatchSize`, keyed by `${integrationID}:${objectName}`. */
+    private fanPendingRecords = new Map<string, ExternalRecord[]>();
+    /** Per-run max watermark tracker across resumable `fan|` batches, keyed by `${integrationID}:${objectName}`. */
+    private fanMaxWatermark = new Map<string, string>();
 
     // ── Identity (T1 three-way invariant) ────────────────────────────
 
@@ -815,6 +823,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
             }
         } else if (!ctx.CurrentCursor) {
             this.sliceCache.delete(sliceCacheKey);
+            this.clearFanOutState(sliceCacheKey);
         }
 
         // 2. Sliding date-window / parent-scope state machine when configured or resuming a `v1|...` cursor.
@@ -824,6 +833,14 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
                 ctx, obj, fields, auth, baseURL, headers, desc, pkFieldNames, scopeParams, wmField, pacing,
                 windowCfg ?? {}
             );
+        }
+
+        // 2a. Resume Contacts IAM community-member fan-out directly without re-calling GetMyContactsPage.
+        if (obj.Name === 'Contacts' && ctx.CurrentCursor?.startsWith('fan|')) {
+            const fallback = await this.fetchContactsFromCommunities(
+                ctx, obj, fields, auth, baseURL, headers, pkFieldNames, pacing, batchLimit, maxRecords, sliceCacheKey
+            );
+            return fallback ?? { Records: [], HasMore: false };
         }
 
         // 2b. Multi-call / automatic parent fan-out objects when no explicit single-parent scopeParam is provided.
@@ -1058,317 +1075,123 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
             return this.buildSlicedBatchResult(sliceCacheKey, obj.Name, recs, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings);
         }
 
-        // CommunityMembers: fan out across Communities when CommunityKey / LegacyGroupKey is not pinned.
+        // CommunityMembers: fan out across Communities with resumable `fan|` cursor & offset pagination.
         if (obj.Name === 'CommunityMembers' && !scopeParams.CommunityKey && !scopeParams.LegacyGroupKey) {
             const communities = await this.fetchParentCommunities(auth, baseURL, headers, minDelayMs);
-            const out: ExternalRecord[] = [];
-            let moreAvailable = false;
             const pageSize = this.pageSizeForObject(obj, 'offset');
-            for (const comm of communities) {
-                const commKey = this.readRecordString(comm, ['CommunityKey']);
-                if (!commKey) continue;
-                let offset = 0;
-                while (true) {
-                    if (out.length >= limitGoal) { moreAvailable = true; break; }
-                    if (minDelayMs > 0) await this.Sleep(minDelayMs);
-                    const url = this.joinURL(baseURL, obj.APIPath);
-                    const resp = await this.MakeHTTPRequest(auth, url, 'POST', headers, {
-                        ...scopeParams,
-                        CommunityKey: commKey,
-                        StartRecord: offset + 1,
-                        EndRecord: offset + pageSize,
-                    });
-                    if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) break;
-                    this.assert2xx(resp, url, obj.Name);
-                    const raw = this.NormalizeResponse(resp.Body, obj.ResponseDataKey);
-                    if (raw.length === 0) break;
-                    for (const r of raw) {
-                        const stamped = { ...r, CommunityKey: r.CommunityKey ?? commKey };
-                        out.push(this.buildExternalRecord(this.applyTransformPreservingKeys(stamped, obj, fields), obj.Name, pkFieldNames));
-                    }
-                    if (raw.length < pageSize) break;
-                    offset += raw.length;
-                }
-                if (moreAvailable) break;
-            }
-            this.sliceCache.set(sliceCacheKey, out);
-            return this.buildSlicedBatchResult(
-                sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings,
-                moreAvailable ? out.length + 1 : undefined
-            );
+            const url = this.joinURL(baseURL, obj.APIPath);
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents: communities,
+                parentKeyFields: ['CommunityKey'],
+                deduplicate: false,
+                stampRecord: (r, commKey) => ({ ...r, CommunityKey: r.CommunityKey ?? commKey }),
+                fetchPage: (commKey, innerPos) => this.fetchOffsetFanOutPage(
+                    auth, headers, obj.Name, url, obj.ResponseDataKey,
+                    { ...scopeParams, CommunityKey: commKey }, innerPos, pageSize, false
+                ),
+            });
         }
 
-        // DiscussionPosts: fan out across DiscussionThreads when neither communityKey nor discussionThreadKey is pinned.
+        // DiscussionPosts: fan out across DiscussionThreads with resumable `fan|` cursor.
         if (obj.Name === 'DiscussionPosts' && !scopeParams.communityKey && !scopeParams.discussionThreadKey) {
             const threads = await this.fetchParentThreads(auth, baseURL, headers, minDelayMs);
-            const byKey = new Map<string, ExternalRecord>();
-            let moreAvailable = false;
-            for (const th of threads) {
-                const threadKey = this.readRecordString(th, ['DiscussionThreadKey']);
-                if (!threadKey) continue;
-                if (byKey.size >= limitGoal) { moreAvailable = true; break; }
-                if (minDelayMs > 0) await this.Sleep(minDelayMs);
-                const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Discussions/GetDiscussionPosts'), { discussionThreadKey: threadKey });
-                const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-                if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) continue;
-                this.assert2xx(resp, url, obj.Name);
-                for (const r of this.NormalizeResponse(resp.Body, null)) {
-                    const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(r, obj, fields), obj.Name, pkFieldNames);
-                    if (rec.ExternalID && !byKey.has(rec.ExternalID)) byKey.set(rec.ExternalID, rec);
-                }
-            }
-            const out = [...byKey.values()];
-            this.sliceCache.set(sliceCacheKey, out);
-            return this.buildSlicedBatchResult(
-                sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings,
-                moreAvailable ? out.length + 1 : undefined
-            );
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents: threads,
+                parentKeyFields: ['DiscussionThreadKey'],
+                fetchPage: (threadKey) => this.fetchSingleGetFanOutPage(
+                    auth, headers, obj.Name,
+                    this.appendQuery(this.joinURL(baseURL, '/v2.0/Discussions/GetDiscussionPosts'), { discussionThreadKey: threadKey }),
+                    null
+                ),
+            });
         }
 
-        // EventRegistrants: fan out across Events when calendarEventKey is not pinned.
+        // EventRegistrants: fan out across Events with resumable `fan|` cursor & continuationToken pagination.
         if (obj.Name === 'EventRegistrants' && !scopeParams.calendarEventKey) {
             const events = await this.fetchParentEvents(auth, baseURL, headers, minDelayMs);
-            const byKey = new Map<string, ExternalRecord>();
-            let moreAvailable = false;
             const pageSize = this.pageSizeForObject(obj, 'continuation-token');
-            for (const ev of events) {
-                const evKey = this.readRecordString(ev, ['EventKey']);
-                if (!evKey) continue;
-                let contToken: string | undefined;
-                while (true) {
-                    if (byKey.size >= limitGoal) { moreAvailable = true; break; }
-                    if (minDelayMs > 0) await this.Sleep(minDelayMs);
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents: events,
+                parentKeyFields: ['EventKey'],
+                stampRecord: (r, evKey) => ({ ...r, EventKey: r.EventKey ?? evKey }),
+                fetchPage: (evKey, innerPos) => {
                     const q: Record<string, string> = { ...scopeParams, calendarEventKey: evKey, maxRecords: String(pageSize) };
-                    if (contToken) q.continuationToken = contToken;
                     if (ctx.WatermarkValue && wmField) q.modifiedDateTime = ctx.WatermarkValue;
-                    const url = this.appendQuery(this.joinURL(baseURL, obj.APIPath), q);
-                    const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-                    if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) break;
-                    this.assert2xx(resp, url, obj.Name);
-                    const raw = this.NormalizeResponse(resp.Body, obj.ResponseDataKey);
-                    if (raw.length === 0) break;
-                    for (const r of raw) {
-                        const stamped = { ...r, EventKey: r.EventKey ?? evKey };
-                        const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(stamped, obj, fields), obj.Name, pkFieldNames);
-                        if (rec.ExternalID && !byKey.has(rec.ExternalID)) byKey.set(rec.ExternalID, rec);
-                    }
-                    if (raw.length < pageSize) break;
-                    const lastKey = this.readRecordString(raw[raw.length - 1], ['RegistrantKey', ...pkFieldNames]);
-                    if (!lastKey || lastKey === contToken) break;
-                    contToken = lastKey;
-                }
-                if (moreAvailable) break;
-            }
-            const out = [...byKey.values()];
-            this.sliceCache.set(sliceCacheKey, out);
-            return this.buildSlicedBatchResult(
-                sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings,
-                moreAvailable ? out.length + 1 : undefined
-            );
+                    return this.fetchContinuationFanOutPage(
+                        auth, headers, obj.Name, this.joinURL(baseURL, obj.APIPath), obj.ResponseDataKey,
+                        q, innerPos, pageSize, ['RegistrantKey', ...pkFieldNames]
+                    );
+                },
+            });
         }
 
-        // DocumentAttachments: fan out across ResourceLibraryDocuments when documentKey is not pinned.
+        // DocumentAttachments: fan out across ResourceLibraryDocuments with resumable `fan|` cursor.
         if (obj.Name === 'DocumentAttachments' && !scopeParams.documentKey) {
             const docs = await this.fetchParentDocuments(auth, baseURL, headers, minDelayMs);
-            const byKey = new Map<string, ExternalRecord>();
-            let moreAvailable = false;
-            for (const doc of docs) {
-                const docKey = this.readRecordString(doc, ['DocumentKey']);
-                if (!docKey) continue;
-                if (byKey.size >= limitGoal) { moreAvailable = true; break; }
-                if (minDelayMs > 0) await this.Sleep(minDelayMs);
-                const url = this.appendQuery(this.joinURL(baseURL, obj.APIPath), { ...scopeParams, documentKey: docKey });
-                const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-                if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) continue;
-                this.assert2xx(resp, url, obj.Name);
-                for (const r of this.NormalizeResponse(resp.Body, obj.ResponseDataKey)) {
-                    const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(r, obj, fields), obj.Name, pkFieldNames);
-                    if (rec.ExternalID && !byKey.has(rec.ExternalID)) byKey.set(rec.ExternalID, rec);
-                }
-            }
-            const out = [...byKey.values()];
-            this.sliceCache.set(sliceCacheKey, out);
-            return this.buildSlicedBatchResult(
-                sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings,
-                moreAvailable ? out.length + 1 : undefined
-            );
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents: docs,
+                parentKeyFields: ['DocumentKey'],
+                fetchPage: (docKey) => this.fetchSingleGetFanOutPage(
+                    auth, headers, obj.Name,
+                    this.appendQuery(this.joinURL(baseURL, obj.APIPath), { ...scopeParams, documentKey: docKey }),
+                    obj.ResponseDataKey
+                ),
+            });
         }
 
-        // Volunteers: fan out across VolunteerOpportunities when volunteerOpportunityKey is not pinned.
+        // Volunteers: fan out across VolunteerOpportunities with resumable `fan|` cursor.
         if (obj.Name === 'Volunteers' && !scopeParams.volunteerOpportunityKey) {
             const opps = await this.fetchParentVolunteerOpportunities(auth, baseURL, headers, minDelayMs);
-            const byKey = new Map<string, ExternalRecord>();
-            let moreAvailable = false;
-            for (const opp of opps) {
-                const oppKey = this.readRecordString(opp, ['VolunteerOpportunityKey']);
-                if (!oppKey) continue;
-                if (byKey.size >= limitGoal) { moreAvailable = true; break; }
-                if (minDelayMs > 0) await this.Sleep(minDelayMs);
-                const url = this.appendQuery(this.joinURL(baseURL, obj.APIPath), { ...scopeParams, volunteerOpportunityKey: oppKey });
-                const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-                if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) continue;
-                this.assert2xx(resp, url, obj.Name);
-                for (const r of this.NormalizeResponse(resp.Body, obj.ResponseDataKey)) {
-                    const stamped = { ...r, VolunteerOpportunityKey: r.VolunteerOpportunityKey ?? oppKey };
-                    const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(stamped, obj, fields), obj.Name, pkFieldNames);
-                    if (rec.ExternalID && !byKey.has(rec.ExternalID)) byKey.set(rec.ExternalID, rec);
-                }
-            }
-            const out = [...byKey.values()];
-            this.sliceCache.set(sliceCacheKey, out);
-            return this.buildSlicedBatchResult(
-                sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings,
-                moreAvailable ? out.length + 1 : undefined
-            );
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents: opps,
+                parentKeyFields: ['VolunteerOpportunityKey'],
+                stampRecord: (r, oppKey) => ({ ...r, VolunteerOpportunityKey: r.VolunteerOpportunityKey ?? oppKey }),
+                fetchPage: (oppKey) => this.fetchSingleGetFanOutPage(
+                    auth, headers, obj.Name,
+                    this.appendQuery(this.joinURL(baseURL, obj.APIPath), { ...scopeParams, volunteerOpportunityKey: oppKey }),
+                    obj.ResponseDataKey
+                ),
+            });
         }
 
         // AutomationRuleContactData: fan out across AutomationRuleSchedules with resumable `fan|` cursor & <=99 page size.
         if (obj.Name === 'AutomationRuleContactData' && !scopeParams.ruleScheduleKey) {
             const rules = await this.fetchAutomationRuleSchedules(auth, baseURL, headers, minDelayMs, warnings);
-            const fanBudget = pacing?.maxRequestsPerRun && pacing.maxRequestsPerRun > 0 ? pacing.maxRequestsPerRun : 10;
-            const startedAt = Date.now();
             const pageSize = Math.min(this.pageSizeForObject(obj, 'continuation-token'), 99);
-
-            let startIdx = 0;
-            let resumeToken: string | undefined;
-            let priorEmitted = 0;
-            if (ctx.CurrentCursor && ctx.CurrentCursor.startsWith('fan|')) {
-                const parts = ctx.CurrentCursor.split('|');
-                startIdx = Number(parts[1]) || 0;
-                resumeToken = parts[2] || undefined;
-                priorEmitted = Number(parts[3]) || 0;
-            }
-
-            const remainingCap = maxRecords != null ? Math.max(0, maxRecords - priorEmitted) : Number.MAX_SAFE_INTEGER;
-            const targetLimit = Math.min(batchLimit, remainingCap);
-            const byKey = new Map<string, ExternalRecord>();
-            let reqs = 0;
-            let nextIdx = startIdx;
-            let nextToken: string | undefined = resumeToken;
-            let yielded = false;
-            let capped = false;
-
-            for (let i = startIdx; i < rules.length; i++) {
-                const ruleKey = this.readRecordString(rules[i], ['RuleScheduleKey']);
-                if (!ruleKey) { nextIdx = i + 1; nextToken = undefined; continue; }
-                let contToken: string | undefined = i === startIdx ? resumeToken : undefined;
-                let doneWithRule = false;
-
-                while (!doneWithRule) {
-                    if (byKey.size >= targetLimit) {
-                        if (maxRecords != null && priorEmitted + byKey.size >= maxRecords) {
-                            capped = true;
-                        } else {
-                            yielded = true;
-                            nextIdx = i;
-                            nextToken = contToken;
-                        }
-                        break;
-                    }
-                    if (reqs >= fanBudget || (reqs > 0 && Date.now() - startedAt > 12_000)) {
-                        yielded = true;
-                        nextIdx = i;
-                        nextToken = contToken;
-                        break;
-                    }
-                    if (reqs > 0 && minDelayMs > 0) await this.Sleep(minDelayMs);
-                    const q: Record<string, string> = { ...scopeParams, ruleScheduleKey: ruleKey, maxRecords: String(pageSize) };
-                    if (contToken) q.continuationToken = contToken;
-                    const url = this.appendQuery(this.joinURL(baseURL, obj.APIPath), q);
-                    const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-                    reqs++;
-                    if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) {
-                        doneWithRule = true;
-                        break;
-                    }
-                    this.assert2xx(resp, url, obj.Name);
-                    const raw = this.NormalizeResponse(resp.Body, obj.ResponseDataKey);
-                    if (raw.length === 0) {
-                        doneWithRule = true;
-                        break;
-                    }
-                    for (const r of raw) {
-                        const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(r, obj, fields), obj.Name, pkFieldNames);
-                        if (rec.ExternalID && !byKey.has(rec.ExternalID)) {
-                            byKey.set(rec.ExternalID, rec);
-                            if (byKey.size >= targetLimit) break;
-                        }
-                    }
-                    if (raw.length < pageSize) {
-                        doneWithRule = true;
-                    } else {
-                        const lastKey = this.readRecordString(raw[raw.length - 1], ['ContactKey', ...pkFieldNames]);
-                        if (!lastKey || lastKey === contToken) {
-                            doneWithRule = true;
-                        } else {
-                            contToken = lastKey;
-                        }
-                    }
-                }
-                if (doneWithRule) {
-                    nextIdx = i + 1;
-                    nextToken = undefined;
-                }
-                if (yielded || capped) break;
-            }
-
-            const out = [...byKey.values()];
-            const totalEmitted = priorEmitted + out.length;
-            const hasMore = !capped && (yielded || nextIdx < rules.length);
-            if (capped) {
-                warnings.push({
-                    Code: 'HLT_RECORD_LIMIT_REACHED',
-                    Message: `${obj.Name} capped at MaxRecordsPerObject=${maxRecords}; marking scan incomplete to prevent orphan deletion.`,
-                    Data: { object: obj.Name, maxRecords },
-                });
-            }
-            const res: FetchBatchResult & { SourceTotalRecords?: number } = {
-                Records: out,
-                HasMore: hasMore,
-                NextCursor: hasMore ? `fan|${nextIdx}|${nextToken ?? ''}|${totalEmitted}` : undefined,
-                Warnings: warnings.length > 0 ? warnings : undefined,
-            };
-            if (capped) res.SourceTotalRecords = totalEmitted + 1;
-            return res;
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents: rules,
+                parentKeyFields: ['RuleScheduleKey'],
+                fetchPage: (ruleKey, innerPos) => this.fetchContinuationFanOutPage(
+                    auth, headers, obj.Name, this.joinURL(baseURL, obj.APIPath), obj.ResponseDataKey,
+                    { ...scopeParams, ruleScheduleKey: ruleKey, maxRecords: String(pageSize) },
+                    innerPos, pageSize, ['ContactKey', ...pkFieldNames]
+                ),
+            });
         }
 
-        // Comments & BlogComments: fan out via GET /v2.0/Comments/Get?itemKey=...&limit=50 (limit max is 50).
+        // Comments & BlogComments: fan out via GET /v2.0/Comments/Get?itemKey=...&limit=50 with resumable `fan|` cursor.
         if ((obj.Name === 'Comments' || obj.Name === 'BlogComments') && !scopeParams.itemKey && !scopeParams.afterCommentKey && !scopeParams.beforeCommentKey) {
-            const itemKeys: string[] = [];
-            if (obj.Name === 'BlogComments') {
-                const blogs = await this.fetchParentBlogs(auth, baseURL, headers, minDelayMs);
-                for (const b of blogs) {
-                    const k = this.readRecordString(b, ['BlogKey']);
-                    if (k) itemKeys.push(k);
-                }
-            } else {
-                const docs = await this.fetchParentDocuments(auth, baseURL, headers, minDelayMs);
-                for (const d of docs) {
-                    const k = this.readRecordString(d, ['DocumentKey']);
-                    if (k) itemKeys.push(k);
-                }
-            }
-            const byKey = new Map<string, ExternalRecord>();
-            let moreAvailable = false;
+            const isBlog = obj.Name === 'BlogComments';
+            const parents = isBlog
+                ? await this.fetchParentBlogs(auth, baseURL, headers, minDelayMs)
+                : await this.fetchParentDocuments(auth, baseURL, headers, minDelayMs);
             const limit = Math.min(batchLimit, 50);
-            for (const itemKey of itemKeys) {
-                if (byKey.size >= limitGoal) { moreAvailable = true; break; }
-                if (minDelayMs > 0) await this.Sleep(minDelayMs);
-                const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Comments/Get'), { itemKey, limit: String(limit) });
-                const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
-                if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) continue;
-                this.assert2xx(resp, url, obj.Name);
-                for (const r of this.NormalizeResponse(resp.Body, null)) {
-                    const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(r, obj, fields), obj.Name, pkFieldNames);
-                    if (rec.ExternalID && !byKey.has(rec.ExternalID)) byKey.set(rec.ExternalID, rec);
-                }
-            }
-            const out = [...byKey.values()];
-            this.sliceCache.set(sliceCacheKey, out);
-            return this.buildSlicedBatchResult(
-                sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, wmField, ctx.WatermarkValue, warnings,
-                moreAvailable ? out.length + 1 : undefined
-            );
+            return this.runResumableFanOut({
+                ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey, warnings,
+                parents,
+                parentKeyFields: isBlog ? ['BlogKey'] : ['DocumentKey'],
+                fetchPage: (itemKey) => this.fetchSingleGetFanOutPage(
+                    auth, headers, obj.Name,
+                    this.appendQuery(this.joinURL(baseURL, '/v2.0/Comments/Get'), { itemKey, limit: String(limit) }),
+                    null
+                ),
+            });
         }
 
         // Ideas: fan out across IdeaStatuses when ideationStatusKey is not pinned.
@@ -1452,7 +1275,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         return null;
     }
 
-    /** Contacts IAM fallback: pulls unique tenant contacts via Communities -> GetCommunityMembers. */
+    /** Contacts IAM fallback: pulls deduplicated tenant contacts via Communities -> GetCommunityMembers with resumable `fan|` cursors. */
     private async fetchContactsFromCommunities(
         ctx: FetchContext,
         obj: MJIntegrationObjectEntity,
@@ -1467,43 +1290,306 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         sliceCacheKey: string
     ): Promise<FetchBatchResult | null> {
         const minDelayMs = pacing?.minDelayBetweenRequestsMs ?? 0;
-        const limitGoal = maxRecords ?? Number.MAX_SAFE_INTEGER;
         const communities = await this.fetchParentCommunities(auth, baseURL, headers, minDelayMs);
         if (communities.length === 0) return null;
-        const byKey = new Map<string, ExternalRecord>();
-        let moreAvailable = false;
-        const pageSize = DEFAULT_OFFSET_WINDOW;
-        for (const comm of communities) {
-            const commKey = this.readRecordString(comm, ['CommunityKey']);
-            if (!commKey) continue;
-            let offset = 0;
-            while (true) {
-                if (byKey.size >= limitGoal) { moreAvailable = true; break; }
-                if (minDelayMs > 0) await this.Sleep(minDelayMs);
-                const url = this.joinURL(baseURL, '/v2.0/Communities/GetCommunityMembers');
-                const resp = await this.MakeHTTPRequest(auth, url, 'POST', headers, {
-                    CommunityKey: commKey,
-                    StartRecord: offset + 1,
-                    EndRecord: offset + pageSize,
-                });
-                if (resp.Status < 200 || resp.Status >= 300) break;
-                const raw = this.NormalizeResponse(resp.Body, null);
-                if (raw.length === 0) break;
-                for (const r of raw) {
-                    const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(r, obj, fields), obj.Name, pkFieldNames);
-                    if (rec.ExternalID && !byKey.has(rec.ExternalID)) byKey.set(rec.ExternalID, rec);
-                }
-                if (raw.length < pageSize) break;
-                offset += raw.length;
-            }
-            if (moreAvailable) break;
+        const pageSize = this.pageSizeForObject(obj, 'offset');
+        const url = this.joinURL(baseURL, '/v2.0/Communities/GetCommunityMembers');
+        const wmField = obj.SupportsIncrementalSync ? (obj.IncrementalWatermarkField ?? null) : null;
+        return this.runResumableFanOut({
+            ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords, sliceCacheKey,
+            warnings: [],
+            parents: communities,
+            parentKeyFields: ['CommunityKey'],
+            deduplicate: true,
+            fetchPage: (commKey, innerPos) => this.fetchOffsetFanOutPage(
+                auth, headers, obj.Name, url, null,
+                { CommunityKey: commKey }, innerPos, pageSize, true
+            ),
+        });
+    }
+
+    /** Clears per-run fan-out caches for a given `${integrationID}:${objectName}` key. */
+    private clearFanOutState(cacheKey: string): void {
+        this.fanSeenKeys.delete(cacheKey);
+        this.fanPendingRecords.delete(cacheKey);
+        this.fanMaxWatermark.delete(cacheKey);
+    }
+
+    /** Fetches a single-GET fan-out page for one parent key. */
+    private async fetchSingleGetFanOutPage(
+        auth: HLTAuthContext,
+        headers: Record<string, string>,
+        objectName: string,
+        url: string,
+        responseDataKey: string | null
+    ): Promise<{ rows: Record<string, unknown>[]; doneWithParent: boolean; nextInnerPos?: string }> {
+        const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
+        if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) {
+            return { rows: [], doneWithParent: true };
         }
-        const out = [...byKey.values()];
-        this.sliceCache.set(sliceCacheKey, out);
-        return this.buildSlicedBatchResult(
-            sliceCacheKey, obj.Name, out, 0, batchLimit, maxRecords, obj.SupportsIncrementalSync ? (obj.IncrementalWatermarkField ?? null) : null,
-            ctx.WatermarkValue, [], moreAvailable ? out.length + 1 : undefined
-        );
+        this.assert2xx(resp, url, objectName);
+        return { rows: this.NormalizeResponse(resp.Body, responseDataKey), doneWithParent: true };
+    }
+
+    /** Fetches one POST offset-paged (`StartRecord`/`EndRecord`) page for a parent key. */
+    private async fetchOffsetFanOutPage(
+        auth: HLTAuthContext,
+        headers: Record<string, string>,
+        objectName: string,
+        url: string,
+        responseDataKey: string | null,
+        baseBody: Record<string, unknown>,
+        innerPos: string | undefined,
+        pageSize: number,
+        nonFatalNon2xx: boolean
+    ): Promise<{ rows: Record<string, unknown>[]; doneWithParent: boolean; nextInnerPos?: string }> {
+        const offset = Number(innerPos) || 0;
+        const resp = await this.MakeHTTPRequest(auth, url, 'POST', headers, {
+            ...baseBody,
+            StartRecord: offset + 1,
+            EndRecord: offset + pageSize,
+        });
+        if (nonFatalNon2xx) {
+            if (resp.Status < 200 || resp.Status >= 300) return { rows: [], doneWithParent: true };
+        } else {
+            if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) {
+                return { rows: [], doneWithParent: true };
+            }
+            this.assert2xx(resp, url, objectName);
+        }
+        const raw = this.NormalizeResponse(resp.Body, responseDataKey);
+        if (raw.length === 0 || raw.length < pageSize) {
+            return { rows: raw, doneWithParent: true };
+        }
+        return { rows: raw, doneWithParent: false, nextInnerPos: String(offset + raw.length) };
+    }
+
+    /** Fetches one GET continuation-token page (`continuationToken`/`maxRecords`) for a parent key. */
+    private async fetchContinuationFanOutPage(
+        auth: HLTAuthContext,
+        headers: Record<string, string>,
+        objectName: string,
+        basePath: string,
+        responseDataKey: string | null,
+        baseQuery: Record<string, string>,
+        innerPos: string | undefined,
+        pageSize: number,
+        continuationKeyCandidates: string[]
+    ): Promise<{ rows: Record<string, unknown>[]; doneWithParent: boolean; nextInnerPos?: string }> {
+        const q: Record<string, string> = { ...baseQuery };
+        if (innerPos) q.continuationToken = innerPos;
+        const url = this.appendQuery(basePath, q);
+        const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
+        if (resp.Status === 403 || resp.Status === 404 || resp.Status === 400) {
+            return { rows: [], doneWithParent: true };
+        }
+        this.assert2xx(resp, url, objectName);
+        const raw = this.NormalizeResponse(resp.Body, responseDataKey);
+        if (raw.length === 0 || raw.length < pageSize) {
+            return { rows: raw, doneWithParent: true };
+        }
+        const lastKey = this.readRecordString(raw[raw.length - 1], continuationKeyCandidates);
+        if (!lastKey || lastKey === innerPos) {
+            return { rows: raw, doneWithParent: true };
+        }
+        return { rows: raw, doneWithParent: false, nextInnerPos: lastKey };
+    }
+
+    /**
+     * Executes a parent-key fan-out bounded by request budget, elapsed wall time, `BatchSize`,
+     * and `MaxRecordsPerObject`, yielding resumable `fan|<parentIdx>|<tokenOrOffset>|<priorEmitted>` cursors.
+     */
+    private async runResumableFanOut(opts: {
+        ctx: FetchContext;
+        obj: MJIntegrationObjectEntity;
+        fields: MJIntegrationObjectFieldEntity[];
+        pkFieldNames: string[];
+        wmField: string | null;
+        pacing: HLTMigrationPacing | null;
+        batchLimit: number;
+        maxRecords: number | null;
+        sliceCacheKey: string;
+        warnings: FetchWarning[];
+        parents: Record<string, unknown>[];
+        parentKeyFields: string[];
+        deduplicate?: boolean;
+        stampRecord?: (row: Record<string, unknown>, parentKey: string) => Record<string, unknown>;
+        fetchPage: (parentKey: string, innerPos: string | undefined) => Promise<{
+            rows: Record<string, unknown>[];
+            doneWithParent: boolean;
+            nextInnerPos?: string;
+        }>;
+    }): Promise<FetchBatchResult> {
+        const {
+            ctx, obj, fields, pkFieldNames, wmField, pacing, batchLimit, maxRecords,
+            sliceCacheKey, warnings, parents, parentKeyFields, stampRecord, fetchPage,
+        } = opts;
+        const deduplicate = opts.deduplicate ?? true;
+        const minDelayMs = pacing?.minDelayBetweenRequestsMs ?? 0;
+        const fanBudget = pacing?.maxRequestsPerRun && pacing.maxRequestsPerRun > 0
+            ? pacing.maxRequestsPerRun
+            : FAN_DEFAULT_REQUEST_BUDGET;
+        const startedAt = Date.now();
+
+        let startIdx = 0;
+        let resumeInner: string | undefined;
+        let priorEmitted = 0;
+        if (ctx.CurrentCursor && ctx.CurrentCursor.startsWith('fan|')) {
+            const parts = ctx.CurrentCursor.split('|');
+            startIdx = Number(parts[1]) || 0;
+            priorEmitted = parts.length >= 4 ? (Number(parts[parts.length - 1]) || 0) : 0;
+            resumeInner = parts.length >= 4 ? (parts.slice(2, -1).join('|') || undefined) : (parts[2] || undefined);
+        } else {
+            this.clearFanOutState(sliceCacheKey);
+        }
+
+        let seen: Set<string> | null = null;
+        if (deduplicate) {
+            seen = this.fanSeenKeys.get(sliceCacheKey) ?? new Set<string>();
+            this.fanSeenKeys.set(sliceCacheKey, seen);
+        }
+        const pending = this.fanPendingRecords.get(sliceCacheKey) ?? [];
+        let maxWatermark: string | null = this.fanMaxWatermark.get(sliceCacheKey) ?? null;
+
+        const remainingCap = maxRecords != null ? Math.max(0, maxRecords - priorEmitted) : Number.MAX_SAFE_INTEGER;
+        const targetLimit = Math.min(batchLimit, remainingCap);
+        const out: ExternalRecord[] = [];
+
+        while (pending.length > 0 && out.length < targetLimit) {
+            const rec = pending.shift()!;
+            out.push(rec);
+            if (wmField) maxWatermark = this.trackWatermark(maxWatermark, rec.Fields, wmField);
+        }
+        if (pending.length === 0) {
+            this.fanPendingRecords.delete(sliceCacheKey);
+        } else {
+            this.fanPendingRecords.set(sliceCacheKey, pending);
+        }
+
+        let reqs = 0;
+        let nextIdx = startIdx;
+        let nextInner: string | undefined = resumeInner;
+        let yielded = false;
+        let capped = false;
+
+        if (out.length >= targetLimit) {
+            const moreDataExists = pending.length > 0 || nextIdx < parents.length;
+            if (maxRecords != null && priorEmitted + out.length >= maxRecords && moreDataExists) {
+                capped = true;
+            } else if (moreDataExists) {
+                yielded = true;
+            }
+        }
+
+        if (!yielded && !capped) {
+            for (let i = startIdx; i < parents.length; i++) {
+                const parentKey = this.readRecordString(parents[i], parentKeyFields);
+                if (!parentKey) {
+                    nextIdx = i + 1;
+                    nextInner = undefined;
+                    continue;
+                }
+                let innerPos: string | undefined = i === startIdx ? resumeInner : undefined;
+                let doneWithParent = false;
+
+                while (!doneWithParent) {
+                    if (out.length >= targetLimit) {
+                        const moreDataExists = pending.length > 0 || i < parents.length;
+                        if (maxRecords != null && priorEmitted + out.length >= maxRecords && moreDataExists) {
+                            capped = true;
+                        } else if (moreDataExists) {
+                            yielded = true;
+                            nextIdx = i;
+                            nextInner = innerPos;
+                        }
+                        break;
+                    }
+                    if (reqs >= fanBudget || (reqs > 0 && Date.now() - startedAt > FAN_BATCH_TIME_BUDGET_MS)) {
+                        yielded = true;
+                        nextIdx = i;
+                        nextInner = innerPos;
+                        break;
+                    }
+                    if (reqs > 0 && minDelayMs > 0) await this.Sleep(minDelayMs);
+
+                    const page = await fetchPage(parentKey, innerPos);
+                    reqs++;
+
+                    doneWithParent = page.doneWithParent;
+                    if (!doneWithParent) {
+                        innerPos = page.nextInnerPos;
+                    }
+
+                    for (const r of page.rows) {
+                        const stamped = stampRecord ? stampRecord(r, parentKey) : r;
+                        const rec = this.buildExternalRecord(this.applyTransformPreservingKeys(stamped, obj, fields), obj.Name, pkFieldNames);
+                        if (deduplicate) {
+                            if (!rec.ExternalID || seen!.has(rec.ExternalID)) continue;
+                            seen!.add(rec.ExternalID);
+                        }
+                        if (out.length < targetLimit) {
+                            out.push(rec);
+                            if (wmField) maxWatermark = this.trackWatermark(maxWatermark, rec.Fields, wmField);
+                        } else {
+                            pending.push(rec);
+                        }
+                    }
+
+                    if (pending.length > 0) {
+                        this.fanPendingRecords.set(sliceCacheKey, pending);
+                    }
+
+                    if (out.length >= targetLimit) {
+                        const advanceIdx = doneWithParent ? i + 1 : i;
+                        const advanceInner = doneWithParent ? undefined : innerPos;
+                        const moreDataExists = pending.length > 0 || !doneWithParent || advanceIdx < parents.length;
+                        nextIdx = advanceIdx;
+                        nextInner = advanceInner;
+                        if (maxRecords != null && priorEmitted + out.length >= maxRecords && moreDataExists) {
+                            capped = true;
+                        } else if (moreDataExists) {
+                            yielded = true;
+                        }
+                        break;
+                    }
+                }
+
+                if (doneWithParent && !yielded && !capped) {
+                    nextIdx = i + 1;
+                    nextInner = undefined;
+                }
+                if (yielded || capped) break;
+            }
+        }
+
+        const totalEmitted = priorEmitted + out.length;
+        const hasMore = !capped && (yielded || pending.length > 0 || nextIdx < parents.length);
+
+        if (hasMore) {
+            if (maxWatermark) this.fanMaxWatermark.set(sliceCacheKey, maxWatermark);
+        } else {
+            this.clearFanOutState(sliceCacheKey);
+        }
+
+        if (capped) {
+            warnings.push({
+                Code: 'HLT_RECORD_LIMIT_REACHED',
+                Message: `${obj.Name} capped at MaxRecordsPerObject=${maxRecords}; marking scan incomplete to prevent orphan deletion.`,
+                Data: { object: obj.Name, maxRecords },
+            });
+        }
+
+        const res: FetchBatchResult & { SourceTotalRecords?: number } = {
+            Records: out,
+            HasMore: hasMore,
+            NextCursor: hasMore ? `fan|${nextIdx}|${nextInner ?? ''}|${totalEmitted}` : undefined,
+            NewWatermarkValue: !hasMore && !capped && wmField && maxWatermark
+                ? this.laterWatermark(ctx.WatermarkValue ?? null, maxWatermark)
+                : undefined,
+            Warnings: warnings.length > 0 ? warnings : undefined,
+        };
+        if (capped) res.SourceTotalRecords = totalEmitted + 1;
+        return res;
     }
 
     /** Discussions fallback: discovers unique DiscussionKeys from GetRecentThreads and fetches GetDiscussion per key. */

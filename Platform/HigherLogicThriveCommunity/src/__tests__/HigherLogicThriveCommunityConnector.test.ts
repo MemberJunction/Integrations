@@ -1733,5 +1733,378 @@ describe('Live-verified parity fixes', () => {
     });
 });
 
+// ─── Resumable fan| per-parent cursors across all fan-out objects ─────────
+
+describe('Resumable fan| per-parent cursors', () => {
+    let c: MockedHLTConnector;
+    beforeEach(() => { c = new MockedHLTConnector(); });
+
+    it('CommunityMembers yields and resumes fan| cursors across inner offset pages and parent communities without re-fetching', async () => {
+        c.SmallPages = true; // pageSize = 2
+        c.IOFixtures.set('CommunityMembers', makeIO({
+            ID: 'io-cm', Name: 'CommunityMembers',
+            APIPath: '/v2.0/Communities/GetCommunityMembers',
+            SupportsPagination: true, PaginationType: 'Offset',
+            Configuration: JSON.stringify({ paginationDetail: { type: 'Offset', params: ['StartRecord', 'EndRecord'] } }),
+        }));
+        c.IOFFixtures.set('io-cm', [
+            makeIOF({ Name: 'ContactKey', IsPrimaryKey: true }),
+            makeIOF({ Name: 'CommunityKey', IsPrimaryKey: true, Sequence: 1 }),
+        ]);
+        c.Responses.push(
+            ok([{ CommunityKey: 'comm-1' }, { CommunityKey: 'comm-2' }]),
+            ok([{ ContactKey: 'u-1' }, { ContactKey: 'u-2' }]), // comm-1 page 1 (full)
+            ok([{ ContactKey: 'u-3' }]),                        // comm-1 page 2 (final)
+            ok([{ ContactKey: 'u-4' }])                         // comm-2 page 1 (final)
+        );
+        const ci = ciWithToken({ migrationPacing: { maxRequestsPerRun: 1 } });
+
+        const b1 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'CommunityMembers',
+            WatermarkValue: null, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+
+        expect(b1.Records.map(r => r.ExternalID)).toEqual(['u-1|comm-1', 'u-2|comm-1']);
+        expect(b1.HasMore).toBe(true);
+        expect(b1.NextCursor).toBe('fan|0|2|2');
+
+        const b2 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'CommunityMembers',
+            WatermarkValue: null, CurrentCursor: b1.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+
+        expect(b2.Records.map(r => r.ExternalID)).toEqual(['u-3|comm-1']);
+        expect(b2.HasMore).toBe(true);
+        expect(b2.NextCursor).toBe('fan|1||3');
+
+        const b3 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'CommunityMembers',
+            WatermarkValue: null, CurrentCursor: b2.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+
+        expect(b3.Records.map(r => r.ExternalID)).toEqual(['u-4|comm-2']);
+        expect(b3.HasMore).toBe(false);
+        expect(b3.NextCursor).toBeUndefined();
+
+        // Parent communities fetched once; each member page fetched once
+        expect(c.Captured.filter(r => r.url.includes('GetViewableCommunities'))).toHaveLength(1);
+        const memberReqs = c.Captured.filter(r => r.url.includes('GetCommunityMembers'));
+        expect(memberReqs).toHaveLength(3);
+        expect(memberReqs[0].body).toMatchObject({ CommunityKey: 'comm-1', StartRecord: 1, EndRecord: 2 });
+        expect(memberReqs[1].body).toMatchObject({ CommunityKey: 'comm-1', StartRecord: 3, EndRecord: 4 });
+        expect(memberReqs[2].body).toMatchObject({ CommunityKey: 'comm-2', StartRecord: 1, EndRecord: 2 });
+    });
+
+    it('Contacts IAM fallback yields and resumes fan| cursors directly without re-calling GetMyContactsPage and deduplicates across batches', async () => {
+        c.IOFixtures.set('Contacts', makeIO({
+            ID: 'io-contacts', Name: 'Contacts',
+            APIPath: '/v2.0/Contacts/GetMyContactsPage',
+            SupportsPagination: true, PaginationType: 'Cursor',
+            Configuration: JSON.stringify({ paginationDetail: { type: 'Cursor', params: ['afterContactKey', 'beforeContactKey', 'limit'] } }),
+        }));
+        c.IOFFixtures.set('io-contacts', [makeIOF({ Name: 'ContactKey', IsPrimaryKey: true })]);
+        const iamCi = {
+            IntegrationID: 'integ-1', CredentialID: null,
+            Configuration: JSON.stringify({
+                IAMKey: 'iam-key',
+                IAMPassword: 'iam-pw',
+                migrationPacing: { maxRequestsPerRun: 1 },
+            }),
+        } as unknown as MJCompanyIntegrationEntity;
+
+        c.Responses.push(
+            ok({ Contacts: null, HasMore: false }),                                    // GetMyContactsPage null
+            ok([{ CommunityKey: 'comm-1' }, { CommunityKey: 'comm-2' }]),              // Communities
+            ok([{ ContactKey: 'c-1', DisplayName: 'Alice' }, { ContactKey: 'c-2', DisplayName: 'Bob' }]), // comm-1
+            ok([{ ContactKey: 'c-2', DisplayName: 'Bob' }, { ContactKey: 'c-3', DisplayName: 'Cara' }])   // comm-2 (c-2 duplicate)
+        );
+
+        const b1 = await c.FetchChanges({
+            CompanyIntegration: iamCi, ObjectName: 'Contacts',
+            WatermarkValue: null, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+
+        expect(b1.Records.map(r => r.ExternalID)).toEqual(['c-1', 'c-2']);
+        expect(b1.HasMore).toBe(true);
+        expect(b1.NextCursor).toMatch(/^fan\|1\|/);
+
+        const b2 = await c.FetchChanges({
+            CompanyIntegration: iamCi, ObjectName: 'Contacts',
+            WatermarkValue: null, CurrentCursor: b1.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+
+        expect(b2.Records.map(r => r.ExternalID)).toEqual(['c-3']);
+        expect(b2.HasMore).toBe(false);
+        expect(b2.NextCursor).toBeUndefined();
+
+        // GetMyContactsPage and GetViewableCommunities called only once; comm-1 never re-fetched
+        expect(c.Captured.filter(r => r.url.includes('GetMyContactsPage'))).toHaveLength(1);
+        expect(c.Captured.filter(r => r.url.includes('GetViewableCommunities'))).toHaveLength(1);
+        expect(c.Captured.filter(r => r.url.includes('GetCommunityMembers'))).toHaveLength(2);
+    });
+
+    it('DiscussionPosts yields and resumes fan| cursors across threads without re-fetching earlier threads', async () => {
+        c.IOFixtures.set('DiscussionPosts', makeIO({
+            ID: 'io-dp', Name: 'DiscussionPosts',
+            APIPath: '/v2.0/Discussions/GetPagedDiscussionPosts',
+            SupportsPagination: true, PaginationType: 'Cursor',
+        }));
+        c.IOFFixtures.set('io-dp', [makeIOF({ Name: 'DiscussionPostKey', IsPrimaryKey: true })]);
+        c.Responses.push(
+            ok([{ DiscussionThreadKey: 'th-1' }, { DiscussionThreadKey: 'th-2' }, { DiscussionThreadKey: 'th-3' }]),
+            ok([{ DiscussionPostKey: 'dp-1' }]),
+            ok([{ DiscussionPostKey: 'dp-2' }]),
+            ok([{ DiscussionPostKey: 'dp-3' }])
+        );
+        const ci = ciWithToken({ migrationPacing: { maxRequestsPerRun: 1 } });
+
+        const b1 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'DiscussionPosts',
+            WatermarkValue: null, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b1.Records.map(r => r.ExternalID)).toEqual(['dp-1']);
+        expect(b1.HasMore).toBe(true);
+        expect(b1.NextCursor).toMatch(/^fan\|1\|/);
+
+        const b2 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'DiscussionPosts',
+            WatermarkValue: null, CurrentCursor: b1.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b2.Records.map(r => r.ExternalID)).toEqual(['dp-2']);
+        expect(b2.HasMore).toBe(true);
+        expect(b2.NextCursor).toMatch(/^fan\|2\|/);
+
+        const b3 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'DiscussionPosts',
+            WatermarkValue: null, CurrentCursor: b2.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b3.Records.map(r => r.ExternalID)).toEqual(['dp-3']);
+        expect(b3.HasMore).toBe(false);
+        expect(b3.NextCursor).toBeUndefined();
+
+        expect(c.Captured.filter(r => r.url.includes('GetRecentThreads'))).toHaveLength(1);
+        const postCalls = c.Captured.filter(r => r.url.includes('GetDiscussionPosts'));
+        expect(postCalls.map(r => r.url)).toEqual([
+            expect.stringContaining('discussionThreadKey=th-1'),
+            expect.stringContaining('discussionThreadKey=th-2'),
+            expect.stringContaining('discussionThreadKey=th-3'),
+        ]);
+    });
+
+    it('EventRegistrants yields and resumes fan| cursors across inner continuationToken pages and parent events while advancing watermark on completion', async () => {
+        c.SmallPages = true; // pageSize = 2
+        c.IOFixtures.set('EventRegistrants', makeIO({
+            ID: 'io-er', Name: 'EventRegistrants',
+            APIPath: '/v2.0/Events/GetEventRegistrants',
+            SupportsPagination: true, PaginationType: 'Cursor',
+            SupportsIncrementalSync: true, IncrementalWatermarkField: 'modifiedDateTime',
+            Configuration: JSON.stringify({ paginationDetail: { type: 'Cursor', params: ['continuationToken', 'maxRecords'] } }),
+        }));
+        c.IOFFixtures.set('io-er', [
+            makeIOF({ Name: 'RegistrantKey', IsPrimaryKey: true }),
+            makeIOF({ Name: 'modifiedDateTime', Sequence: 1 }),
+        ]);
+        c.Responses.push(
+            ok([{ EventKey: 'ev-1' }, { EventKey: 'ev-2' }]),
+            ok([
+                { RegistrantKey: 'r-1', modifiedDateTime: '2026-03-10T00:00:00Z' },
+                { RegistrantKey: 'r-2', modifiedDateTime: '2026-03-02T00:00:00Z' },
+            ]), // ev-1 page 1 (full)
+            ok([{ RegistrantKey: 'r-3', modifiedDateTime: '2026-03-04T00:00:00Z' }]), // ev-1 page 2
+            ok([{ RegistrantKey: 'r-4', modifiedDateTime: '2026-03-05T00:00:00Z' }])  // ev-2 page 1
+        );
+        const ci = ciWithToken({ migrationPacing: { maxRequestsPerRun: 1 } });
+
+        const b1 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'EventRegistrants',
+            WatermarkValue: '2026-01-01T00:00:00Z', BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b1.Records.map(r => r.ExternalID)).toEqual(['r-1', 'r-2']);
+        expect(b1.HasMore).toBe(true);
+        expect(b1.NextCursor).toBe('fan|0|r-2|2');
+        expect(b1.NewWatermarkValue).toBeUndefined();
+
+        const b2 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'EventRegistrants',
+            WatermarkValue: '2026-01-01T00:00:00Z', CurrentCursor: b1.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b2.Records.map(r => r.ExternalID)).toEqual(['r-3']);
+        expect(b2.HasMore).toBe(true);
+        expect(b2.NextCursor).toBe('fan|1||3');
+        expect(b2.NewWatermarkValue).toBeUndefined();
+
+        const b3 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'EventRegistrants',
+            WatermarkValue: '2026-01-01T00:00:00Z', CurrentCursor: b2.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b3.Records.map(r => r.ExternalID)).toEqual(['r-4']);
+        expect(b3.Records[0].Fields.EventKey).toBe('ev-2');
+        expect(b3.HasMore).toBe(false);
+        expect(b3.NextCursor).toBeUndefined();
+        expect(b3.NewWatermarkValue).toBe('2026-03-10T00:00:00Z');
+
+        const regCalls = c.Captured.filter(r => r.url.includes('GetEventRegistrants'));
+        expect(regCalls).toHaveLength(3);
+        expect(regCalls[0].url).toContain('calendarEventKey=ev-1');
+        expect(regCalls[1].url).toContain('calendarEventKey=ev-1');
+        expect(regCalls[1].url).toContain('continuationToken=r-2');
+        expect(regCalls[2].url).toContain('calendarEventKey=ev-2');
+    });
+
+    it('DocumentAttachments yields fan| cursors when BatchSize is smaller than a parent response without re-fetching earlier documents', async () => {
+        c.IOFixtures.set('DocumentAttachments', makeIO({
+            ID: 'io-da', Name: 'DocumentAttachments',
+            APIPath: '/v2.0/ResourceLibrary/GetDocumentAttachments',
+            SupportsPagination: false, PaginationType: 'None',
+        }));
+        c.IOFFixtures.set('io-da', [makeIOF({ Name: 'DocumentAttachmentKey', IsPrimaryKey: true })]);
+        c.Responses.push(
+            ok([{ DocumentKey: 'doc-1' }, { DocumentKey: 'doc-2' }]),
+            ok([
+                { DocumentAttachmentKey: 'att-1', DocumentKey: 'doc-1' },
+                { DocumentAttachmentKey: 'att-2', DocumentKey: 'doc-1' },
+                { DocumentAttachmentKey: 'att-3', DocumentKey: 'doc-1' },
+            ]),
+            ok([{ DocumentAttachmentKey: 'att-4', DocumentKey: 'doc-2' }])
+        );
+        const ci = ciWithToken();
+
+        const b1 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'DocumentAttachments',
+            WatermarkValue: null, BatchSize: 2, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b1.Records.map(r => r.ExternalID)).toEqual(['att-1', 'att-2']);
+        expect(b1.HasMore).toBe(true);
+        expect(b1.NextCursor).toMatch(/^fan\|1\|/);
+
+        const b2 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'DocumentAttachments',
+            WatermarkValue: null, CurrentCursor: b1.NextCursor, BatchSize: 2, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b2.Records.map(r => r.ExternalID)).toEqual(['att-3', 'att-4']);
+        expect(b2.HasMore).toBe(false);
+        expect(b2.NextCursor).toBeUndefined();
+
+        expect(c.Captured.filter(r => r.url.includes('GetLibraryDocuments'))).toHaveLength(1);
+        const attCalls = c.Captured.filter(r => r.url.includes('GetDocumentAttachments'));
+        expect(attCalls).toHaveLength(2);
+        expect(attCalls[0].url).toContain('documentKey=doc-1');
+        expect(attCalls[1].url).toContain('documentKey=doc-2');
+    });
+
+    it('Volunteers yields fan| cursors across opportunities and preserves MaxRecordsPerObject orphan safety', async () => {
+        c.IOFixtures.set('Volunteers', makeIO({
+            ID: 'io-vol', Name: 'Volunteers',
+            APIPath: '/v2.0/Volunteer/GetVolunteerList',
+            SupportsPagination: false, PaginationType: 'None',
+        }));
+        c.IOFFixtures.set('io-vol', [makeIOF({ Name: 'VolunteerOpportunityVolunteerKey', IsPrimaryKey: true })]);
+        c.Responses.push(
+            ok([
+                { VolunteerOpportunityKey: 'opp-1' },
+                { VolunteerOpportunityKey: 'opp-2' },
+                { VolunteerOpportunityKey: 'opp-3' },
+            ]),
+            ok([
+                { VolunteerOpportunityVolunteerKey: 'vol-1' },
+                { VolunteerOpportunityVolunteerKey: 'vol-2' },
+            ]),
+            ok([
+                { VolunteerOpportunityVolunteerKey: 'vol-3' },
+                { VolunteerOpportunityVolunteerKey: 'vol-4' },
+            ])
+        );
+        const ci = ciWithToken({
+            MaxRecordsPerObject: 3,
+            migrationPacing: { maxRequestsPerRun: 1 },
+        });
+
+        const b1 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'Volunteers',
+            WatermarkValue: null, BatchSize: 2, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b1.Records.map(r => r.ExternalID)).toEqual(['vol-1', 'vol-2']);
+        expect(b1.Records[0].Fields.VolunteerOpportunityKey).toBe('opp-1');
+        expect(b1.HasMore).toBe(true);
+        expect(b1.NextCursor).toMatch(/^fan\|1\|/);
+
+        const b2 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'Volunteers',
+            WatermarkValue: null, CurrentCursor: b1.NextCursor, BatchSize: 2, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(b2.Records.map(r => r.ExternalID)).toEqual(['vol-3']);
+        expect(b2.Records[0].Fields.VolunteerOpportunityKey).toBe('opp-2');
+        expect(b2.HasMore).toBe(false);
+        expect(b2.Warnings?.some(w => w.Code === 'HLT_RECORD_LIMIT_REACHED')).toBe(true);
+        expect((b2 as { SourceTotalRecords?: number }).SourceTotalRecords).toBeGreaterThan(3);
+
+        // opp-3 was never fetched after hitting MaxRecordsPerObject
+        const volCalls = c.Captured.filter(r => r.url.includes('GetVolunteerList'));
+        expect(volCalls).toHaveLength(2);
+    });
+
+    it('Comments and BlogComments yield and resume fan| cursors across parent items without re-fetching', async () => {
+        // Comments (parent = Documents)
+        c.IOFixtures.set('Comments', makeIO({
+            ID: 'io-com', Name: 'Comments',
+            APIPath: '/v2.0/Comments/GetComments',
+            SupportsPagination: true, PaginationType: 'Cursor',
+        }));
+        c.IOFFixtures.set('io-com', [makeIOF({ Name: 'CommentKey', IsPrimaryKey: true })]);
+        c.Responses.push(
+            ok([{ DocumentKey: 'doc-1' }, { DocumentKey: 'doc-2' }]),
+            ok({ Comments: [{ CommentKey: 'cm-1' }], HasMoreComments: false }),
+            ok({ Comments: [{ CommentKey: 'cm-2' }], HasMoreComments: false })
+        );
+        const ci = ciWithToken({ migrationPacing: { maxRequestsPerRun: 1 } });
+
+        const cb1 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'Comments',
+            WatermarkValue: null, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(cb1.Records.map(r => r.ExternalID)).toEqual(['cm-1']);
+        expect(cb1.HasMore).toBe(true);
+        expect(cb1.NextCursor).toMatch(/^fan\|1\|/);
+
+        const cb2 = await c.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'Comments',
+            WatermarkValue: null, CurrentCursor: cb1.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(cb2.Records.map(r => r.ExternalID)).toEqual(['cm-2']);
+        expect(cb2.HasMore).toBe(false);
+        expect(c.Captured.filter(r => r.url.includes('/v2.0/Comments/Get?'))).toHaveLength(2);
+
+        // BlogComments (parent = Blogs)
+        const c2 = new MockedHLTConnector();
+        c2.IOFixtures.set('BlogComments', makeIO({
+            ID: 'io-bc', Name: 'BlogComments',
+            APIPath: '/v2.0/Comments/GetComments',
+            SupportsPagination: true, PaginationType: 'Cursor',
+        }));
+        c2.IOFFixtures.set('io-bc', [makeIOF({ Name: 'CommentKey', IsPrimaryKey: true })]);
+        c2.Responses.push(
+            ok([{ BlogKey: 'blog-1' }, { BlogKey: 'blog-2' }]),
+            ok({ Comments: [{ CommentKey: 'bc-1' }], HasMoreComments: false }),
+            ok({ Comments: [{ CommentKey: 'bc-2' }], HasMoreComments: false })
+        );
+
+        const bb1 = await c2.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'BlogComments',
+            WatermarkValue: null, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(bb1.Records.map(r => r.ExternalID)).toEqual(['bc-1']);
+        expect(bb1.HasMore).toBe(true);
+        expect(bb1.NextCursor).toMatch(/^fan\|1\|/);
+
+        const bb2 = await c2.FetchChanges({
+            CompanyIntegration: ci, ObjectName: 'BlogComments',
+            WatermarkValue: null, CurrentCursor: bb1.NextCursor, BatchSize: 50, ContextUser: user,
+        } as unknown as FetchContext);
+        expect(bb2.Records.map(r => r.ExternalID)).toEqual(['bc-2']);
+        expect(bb2.HasMore).toBe(false);
+        expect(c2.Captured.filter(r => r.url.includes('/v2.0/Comments/Get?'))).toHaveLength(2);
+    });
+});
+
 
 
