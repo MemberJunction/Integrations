@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RegisterClass } from '@memberjunction/global';
 import { Metadata, type IMetadataProvider, type UserInfo } from '@memberjunction/core';
 import type {
@@ -198,6 +199,11 @@ const DEFAULT_MARKER_COUNT = 25; // DataFeed NumberToReturn caps at 25
 const DEFAULT_OFFSET_WINDOW = 50; // CommunityMembers StartRecord/EndRecord & Messaging firstRecord/maxRecords default window
 const DEFAULT_COLD_START_DATE = '2010-01-01';
 const DEFAULT_WINDOW_DAYS = 30;
+const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+const INTROSPECT_CONCURRENCY = 4;
+const INTROSPECT_SAMPLE_LIMIT = 50;
+const INTROSPECT_MAX_PARENTS = 3;
+const INTROSPECT_OBJECT_DEADLINE_MS = 15_000;
 const MS_PER_DAY = 86_400_000;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -422,27 +428,44 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         return pk?.Name ?? null;
     }
 
+    protected RequestTimeoutMs = DEFAULT_HTTP_TIMEOUT_MS;
+    private readonly introspectScope = new AsyncLocalStorage<{
+        maxRecords: number;
+        maxParents: number;
+        deadlineMs: number;
+    } | undefined>();
+
     /**
-     * Sample-union enrichment (MJ connector standard): the Declared metadata is HelpPage-derived and misses
-     * a tenant's custom demographic / automation-rule fields. After cache-driven introspection, sample each
-     * object's live read shape and UNION it into the declared field set — never-shrink, declared-wins.
-     * Override IntrospectSchema (NOT DiscoverFields — that recurses into DiscoverFieldsViaFetch's fallback).
+     * Sample-union enrichment: samples each declared object under bounded concurrency,
+     * row cap, parent cap, and per-object deadline, then unions discovered fields into
+     * the declared field set.
      */
     public override async IntrospectSchema(
         companyIntegration: MJCompanyIntegrationEntity,
         contextUser: UserInfo,
     ): Promise<SourceSchemaInfo> {
         const info = await super.IntrospectSchema(companyIntegration, contextUser);
-        await Promise.all(
-            info.Objects.map(async (obj) => {
+        let nextIdx = 0;
+        const workerCount = Math.min(INTROSPECT_CONCURRENCY, info.Objects.length);
+        const workers = Array.from({ length: workerCount }, async () => {
+            while (nextIdx < info.Objects.length) {
+                const obj = info.Objects[nextIdx++];
                 try {
-                    const sampled = await this.DiscoverFieldsViaFetch(companyIntegration, obj.ExternalName, contextUser);
+                    const sampled = await this.introspectScope.run(
+                        {
+                            maxRecords: INTROSPECT_SAMPLE_LIMIT,
+                            maxParents: INTROSPECT_MAX_PARENTS,
+                            deadlineMs: Date.now() + INTROSPECT_OBJECT_DEADLINE_MS,
+                        },
+                        () => this.DiscoverFieldsViaFetch(companyIntegration, obj.ExternalName, contextUser)
+                    );
                     obj.Fields = mergeDeclaredWithSampledFields(obj.Fields, sampled);
                 } catch {
                     /* best-effort — a sample failure leaves the declared fields as-is */
                 }
-            }),
-        );
+            }
+        });
+        await Promise.all(workers);
         return info;
     }
 
@@ -546,7 +569,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         return headers;
     }
 
-    /** HTTP transport (fetch). Owns the wire boundary; test subclasses override this to capture requests. */
+    /** HTTP transport (fetch) with AbortController timeout. Test subclasses override this to capture requests. */
     protected override async MakeHTTPRequest(
         _auth: RESTAuthContext,
         url: string,
@@ -554,19 +577,35 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         headers: Record<string, string>,
         body?: unknown
     ): Promise<RESTResponse> {
-        const response = await fetch(url, {
-            method,
-            headers,
-            body: body !== undefined ? JSON.stringify(body) : undefined,
-        });
-        const respHeaders: Record<string, string> = {};
-        response.headers.forEach((v, k) => { respHeaders[k.toLowerCase()] = v; });
-        const text = await response.text();
-        let parsed: unknown = null;
-        if (text.length > 0) {
-            try { parsed = JSON.parse(text); } catch { parsed = text; }
+        const scope = this.introspectScope.getStore();
+        let timeoutMs = this.RequestTimeoutMs;
+        if (scope) {
+            const remaining = scope.deadlineMs - Date.now();
+            if (remaining <= 0) {
+                throw new Error(`Higher Logic discovery sample deadline exceeded for ${url}`);
+            }
+            timeoutMs = Math.min(timeoutMs, remaining);
         }
-        return { Status: response.status, Body: parsed, Headers: respHeaders };
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const response = await fetch(url, {
+                method,
+                headers,
+                body: body !== undefined ? JSON.stringify(body) : undefined,
+                signal: controller.signal,
+            });
+            const respHeaders: Record<string, string> = {};
+            response.headers.forEach((v, k) => { respHeaders[k.toLowerCase()] = v; });
+            const text = await response.text();
+            let parsed: unknown = null;
+            if (text.length > 0) {
+                try { parsed = JSON.parse(text); } catch { parsed = text; }
+            }
+            return { Status: response.status, Body: parsed, Headers: respHeaders };
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     /** Injectable delay seam for metered migration pacing (`minDelayBetweenRequestsMs`). Overridden in unit tests. */
@@ -1310,9 +1349,10 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
                 };
             }
             this.assert2xx(stResp, statusesUrl, obj.Name);
-            const statuses = this.NormalizeResponse(stResp.Body, null);
+            const statuses = this.boundParentsForIntrospect(this.NormalizeResponse(stResp.Body, null));
             const byKey = new Map<string, ExternalRecord>();
             for (const st of statuses) {
+                if (byKey.size >= limitGoal) break;
                 const stKey = this.readRecordString(st, ['StatusKey']);
                 if (!stKey) continue;
                 if (minDelayMs > 0) await this.Sleep(minDelayMs);
@@ -1342,9 +1382,11 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
                 };
             }
             this.assert2xx(stResp, statusesUrl, obj.Name);
-            const statuses = this.NormalizeResponse(stResp.Body, null);
+            const statuses = this.boundParentsForIntrospect(this.NormalizeResponse(stResp.Body, null));
             const ideaKeys = new Set<string>();
+            const maxIdeas = this.introspectScope.getStore()?.maxParents;
             for (const st of statuses) {
+                if (maxIdeas != null && ideaKeys.size >= maxIdeas) break;
                 const stKey = this.readRecordString(st, ['StatusKey']);
                 if (!stKey) continue;
                 const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Ideation/GetIdeasByStatus'), { ideationStatusKey: stKey, numberToReturn: '50' });
@@ -1353,6 +1395,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
                     for (const idea of this.NormalizeResponse(resp.Body, null)) {
                         const k = this.readRecordString(idea, ['IdeationKey']);
                         if (k) ideaKeys.add(k);
+                        if (maxIdeas != null && ideaKeys.size >= maxIdeas) break;
                     }
                 }
             }
@@ -1532,7 +1575,7 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
     ): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:AutomationRuleSchedules`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         const byKey = new Map<string, Record<string, unknown>>();
         for (const t of [0, 1, 2, 3, 4, 5]) {
             if (t > 0 && minDelayMs > 0) await this.Sleep(minDelayMs);
@@ -1550,92 +1593,104 @@ export class HigherLogicThriveCommunityConnector extends BaseRESTIntegrationConn
         }
         const rows = [...byKey.values()];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
+    }
+
+    private boundParentsForIntrospect(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+        const scope = this.introspectScope.getStore();
+        return scope ? rows.slice(0, scope.maxParents) : rows;
     }
 
     private async fetchParentCommunities(auth: HLTAuthContext, baseURL: string, headers: Record<string, string>, minDelayMs: number): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:Communities`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         if (minDelayMs > 0) await this.Sleep(minDelayMs);
         const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Communities/GetViewableCommunities'), { includeStatistics: 'false' });
         const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         const rows = resp.Status >= 200 && resp.Status < 300 ? this.NormalizeResponse(resp.Body, null) : [];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
     }
 
     private async fetchParentThreads(auth: HLTAuthContext, baseURL: string, headers: Record<string, string>, minDelayMs: number): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:DiscussionThreads`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         if (minDelayMs > 0) await this.Sleep(minDelayMs);
         const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Discussions/GetRecentThreads'), { maxToRetrieve: '100' });
         const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         const rows = resp.Status >= 200 && resp.Status < 300 ? this.NormalizeResponse(resp.Body, null) : [];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
     }
 
     private async fetchParentEvents(auth: HLTAuthContext, baseURL: string, headers: Record<string, string>, minDelayMs: number): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:Events`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         if (minDelayMs > 0) await this.Sleep(minDelayMs);
         const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Events/SearchCurrentAndFutureEvents'), { includePastEvents: 'true', maxRecords: '200' });
         const resp = await this.MakeHTTPRequest(auth, url, 'POST', headers, {});
         const rows = resp.Status >= 200 && resp.Status < 300 ? this.NormalizeResponse(resp.Body, null) : [];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
     }
 
     private async fetchParentDocuments(auth: HLTAuthContext, baseURL: string, headers: Record<string, string>, minDelayMs: number): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:ResourceLibraryDocuments`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         if (minDelayMs > 0) await this.Sleep(minDelayMs);
         const url = this.joinURL(baseURL, '/v2.0/ResourceLibrary/GetLibraryDocuments');
         const resp = await this.MakeHTTPRequest(auth, url, 'POST', headers, { DaysBack: 3650, IncludeStaff: true, MaxRecords: 200 });
         const rows = resp.Status >= 200 && resp.Status < 300 ? this.NormalizeResponse(resp.Body, null) : [];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
     }
 
     private async fetchParentVolunteerOpportunities(auth: HLTAuthContext, baseURL: string, headers: Record<string, string>, minDelayMs: number): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:VolunteerOpportunities`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         if (minDelayMs > 0) await this.Sleep(minDelayMs);
         const url = this.joinURL(baseURL, '/v2.0/Volunteer/GetVolunteerOpportunityList');
         const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         const rows = resp.Status >= 200 && resp.Status < 300 ? this.NormalizeResponse(resp.Body, null) : [];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
     }
 
     private async fetchParentBlogs(auth: HLTAuthContext, baseURL: string, headers: Record<string, string>, minDelayMs: number): Promise<Record<string, unknown>[]> {
         const cacheKey = `${baseURL}:Blogs`;
         const cached = this.parentCache.get(cacheKey);
-        if (cached) return cached;
+        if (cached) return this.boundParentsForIntrospect(cached);
         if (minDelayMs > 0) await this.Sleep(minDelayMs);
         const url = this.appendQuery(this.joinURL(baseURL, '/v2.0/Blogs/GetBlogEntriesByGrouping'), { groupingType: 'most_recent', maxRecords: '100' });
         const resp = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         const rows = resp.Status >= 200 && resp.Status < 300 ? this.NormalizeResponse(resp.Body, null) : [];
         this.parentCache.set(cacheKey, rows);
-        return rows;
+        return this.boundParentsForIntrospect(rows);
     }
 
-    /** Reads optional positive integer `MaxRecordsPerObject` from `CompanyIntegration.Configuration`. */
+    /** Reads optional positive integer `MaxRecordsPerObject` from `CompanyIntegration.Configuration` (capped during discovery sampling). */
     private readMaxRecordsPerObject(companyIntegration: MJCompanyIntegrationEntity): number | null {
-        if (!companyIntegration.Configuration) return null;
-        try {
-            const cfg = JSON.parse(companyIntegration.Configuration) as Record<string, unknown>;
-            const raw = cfg.MaxRecordsPerObject ?? cfg.maxRecordsPerObject;
-            const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
-            return Number.isFinite(num) && num > 0 ? Math.floor(num) : null;
-        } catch {
-            return null;
+        const scope = this.introspectScope.getStore();
+        let configured: number | null = null;
+        if (companyIntegration.Configuration) {
+            try {
+                const cfg = JSON.parse(companyIntegration.Configuration) as Record<string, unknown>;
+                const raw = cfg.MaxRecordsPerObject ?? cfg.maxRecordsPerObject;
+                const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+                configured = Number.isFinite(num) && num > 0 ? Math.floor(num) : null;
+            } catch {
+                configured = null;
+            }
         }
+        if (scope) {
+            return configured != null ? Math.min(configured, scope.maxRecords) : scope.maxRecords;
+        }
+        return configured;
     }
 
     /** Object-aware page size respecting vendor per-endpoint limits (AutomationRuleContactData < 100, Comments/Answers <= 50). */

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { IntegrationEngineBase } from '@memberjunction/integration-engine-base';
 import type {
     RESTAuthContext,
     RESTResponse,
@@ -1625,6 +1626,73 @@ describe('Live-verified parity fixes', () => {
 
         expect(b2.Records.map(r => r.ExternalID)).toEqual(['c-2']);
         expect(b2.HasMore).toBe(false);
+    });
+
+    it('IntrospectSchema bounds fan-out sampling so discovery does not walk every parent community or download all pages', async () => {
+        const cmIo = makeIO({
+            ID: 'io-cm',
+            Name: 'CommunityMembers',
+            APIPath: '/v2.0/Communities/GetCommunityMembers',
+            SupportsPagination: true,
+            PaginationType: 'Offset',
+            Configuration: JSON.stringify({ paginationDetail: { type: 'Offset', params: ['StartRecord', 'EndRecord'] } }),
+        });
+        c.IOFixtures.set('CommunityMembers', cmIo);
+        c.IOFFixtures.set('io-cm', [makeIOF({ Name: 'ContactKey', IsPrimaryKey: true })]);
+        const spy = vi.spyOn(IntegrationEngineBase.Instance, 'GetActiveIntegrationObjects').mockReturnValue([cmIo]);
+        try {
+            // 10 parent communities, each with 30 members — unbounded fan-out would fetch all 10 communities (11 requests)
+            const tenCommunities = Array.from({ length: 10 }, (_, i) => ({ CommunityKey: `comm-${i + 1}` }));
+            c.Responses.push(ok(tenCommunities));
+            for (let i = 0; i < 10; i++) {
+                c.Responses.push(ok(
+                    Array.from({ length: 30 }, (_, j) => ({
+                        ContactKey: `c-${i}-${j}`,
+                        CustomMemberTier: 'Gold',
+                    }))
+                ));
+            }
+
+            const schema = await c.IntrospectSchema(ciWithToken(), user);
+            const cm = schema.Objects.find(o => o.ExternalName === 'CommunityMembers');
+            expect(cm).toBeDefined();
+            expect(cm!.Fields.some(f => f.Name === 'CustomMemberTier')).toBe(true);
+            // 1 parent-communities request + at most 3 community-member sample requests (bounded well below all 10)
+            const memberCalls = c.Captured.filter(r => r.url.includes('GetCommunityMembers'));
+            expect(memberCalls.length).toBeGreaterThanOrEqual(1);
+            expect(memberCalls.length).toBeLessThanOrEqual(3);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it('MakeHTTPRequest aborts hung fetch calls via AbortController timeout', async () => {
+        const realConnector = new HigherLogicThriveCommunityConnector();
+        const origFetch = globalThis.fetch;
+        let sawSignal = false;
+        globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
+            sawSignal = Boolean(init?.signal);
+            return new Promise((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => {
+                    const err = new Error('The operation was aborted');
+                    err.name = 'AbortError';
+                    reject(err);
+                });
+            });
+        }) as typeof fetch;
+
+        try {
+            // Set a short request timeout override on the instance for fast testing
+            (realConnector as unknown as { RequestTimeoutMs: number }).RequestTimeoutMs = 40;
+            const call = (realConnector as unknown as {
+                MakeHTTPRequest(a: RESTAuthContext, u: string, m: string, h: Record<string, string>): Promise<RESTResponse>;
+            }).MakeHTTPRequest({ Token: 'tok' } as RESTAuthContext, 'https://api.connectedcommunity.org/api/v2.0/test', 'GET', {});
+
+            await expect(call).rejects.toThrow(/abort|timeout/i);
+            expect(sawSignal).toBe(true);
+        } finally {
+            globalThis.fetch = origFetch;
+        }
     });
 });
 
