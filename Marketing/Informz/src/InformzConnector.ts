@@ -49,6 +49,8 @@
  * sample-union in {@link InformzConnector.IntrospectSchema}.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createCipheriv, createDecipheriv } from 'node:crypto';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { XMLParser } from 'fast-xml-parser';
 import { z } from 'zod';
 import { RegisterClass } from '@memberjunction/global';
@@ -145,6 +147,10 @@ const DEFAULT_COLD_START_DATE = '2010-01-01';
 const DEFAULT_WINDOW_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const INFORMZ_TRIPLE_DES_ALGORITHM = 'des-ede3-cbc';
+const INFORMZ_TRIPLE_DES_KEY_BYTES = 24;
+/** Fixed 8-byte TripleDES CBC initialization vector required by Informz AAPI payload encryption. */
+const INFORMZ_TRIPLE_DES_IV_HEX = 'FAB87F0C88234FC5';
 
 // ─── Metadata shapes (Zod) ────────────────────────────────────────────────────────────────────────
 // A malformed individual key degrades to `undefined` (`.catch`) instead of discarding the whole blob.
@@ -273,6 +279,7 @@ export interface InformzConnectionConfig {
     Password: string;
     BrandID: string;
     BrandName?: string;
+    EncryptionKey?: string;
     Region?: string;
     ServiceURL?: string;
     PageSize?: number;
@@ -456,6 +463,52 @@ export function parseInformzWindowCursor(raw: string | null | undefined): Inform
     const parsedRow = Number.parseInt(startRowRaw, 10);
     const startRow = Number.isFinite(parsedRow) && parsedRow >= 0 ? parsedRow : 0;
     return { Today: today, From: from, To: to, StartRow: startRow, ScopeKey: scopeKey };
+}
+
+/**
+ * Compresses an Informz AAPI inner XML payload using the AAPI wire format:
+ * 4-byte little-endian uncompressed UTF-8 length prefix followed by GZip bytes, Base64-encoded.
+ */
+export function compressInformzPayload(xml: string): string {
+    const plainBytes = Buffer.from(xml, 'utf8');
+    const gzipped = gzipSync(plainBytes);
+    const lengthHeader = Buffer.alloc(4);
+    lengthHeader.writeInt32LE(plainBytes.length, 0);
+    return Buffer.concat([lengthHeader, gzipped]).toString('base64');
+}
+
+/**
+ * Decompresses an Informz AAPI Base64 payload by skipping the 4-byte little-endian length prefix
+ * and GZip-inflating the remaining bytes into UTF-8 XML text.
+ */
+export function decompressInformzPayload(compressedBase64: string): string {
+    const raw = Buffer.from(compressedBase64.trim(), 'base64');
+    if (raw.length < 4) {
+        throw new Error('Compressed Informz payload is too short to contain its 4-byte length header.');
+    }
+    return gunzipSync(raw.subarray(4)).toString('utf8');
+}
+
+/**
+ * Encrypts a Base64-encoded compressed Informz AAPI payload using TripleDES-CBC (PKCS7 padding)
+ * with the brand's 192-bit hex EncryptionKey and the fixed AAPI initialization vector.
+ */
+export function encryptInformzPayload(compressedBase64: string, keyHex: string): string {
+    const key = decodeInformzEncryptionKey(keyHex);
+    const iv = Buffer.from(INFORMZ_TRIPLE_DES_IV_HEX, 'hex');
+    const cipher = createCipheriv(INFORMZ_TRIPLE_DES_ALGORITHM, key, iv);
+    return Buffer.concat([cipher.update(compressedBase64, 'utf8'), cipher.final()]).toString('base64');
+}
+
+/**
+ * Decrypts a Base64-encoded Informz AAPI TripleDES-CBC ciphertext payload back to the UTF-8
+ * Base64 compressed payload string.
+ */
+export function decryptInformzPayload(cipherBase64: string, keyHex: string): string {
+    const key = decodeInformzEncryptionKey(keyHex);
+    const iv = Buffer.from(INFORMZ_TRIPLE_DES_IV_HEX, 'hex');
+    const decipher = createDecipheriv(INFORMZ_TRIPLE_DES_ALGORITHM, key, iv);
+    return Buffer.concat([decipher.update(Buffer.from(cipherBase64.trim(), 'base64')), decipher.final()]).toString('utf8');
 }
 
 
@@ -1608,15 +1661,19 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
     private buildGridRequest(auth: InformzAuthContext, scope: InformzCallScope, page: GridPageRequest): string {
         const plan = scope.Plan;
         const doc = plan.RequestDocument;
-        return `<${doc} xmlns="${escapeXml(auth.Transport.MessageNamespace)}">`
-            + credentialBlock(auth.Connection)
-            + `<Grids><Grid type="${escapeXml(plan.GridType)}">`
+        const innerGrid = `<Grid type="${escapeXml(plan.GridType)}">`
             + conditionsXml(scope.Conditions)
             + returnFieldsXml(plan.ReturnFields)
             + (page.SortField ? `<SortField order="asc">${escapeXml(page.SortField)}</SortField>` : '')
             + `<StartRow>${page.StartRow}</StartRow>`
             + `<NumberOfRows>${page.NumberOfRows}</NumberOfRows>`
-            + `</Grid></Grids></${doc}>`;
+            + '</Grid>';
+        const gridsContent = auth.Connection.EncryptionKey
+            ? encryptInformzPayload(compressInformzPayload(innerGrid), auth.Connection.EncryptionKey)
+            : innerGrid;
+        return `<${doc} xmlns="${escapeXml(auth.Transport.MessageNamespace)}">`
+            + credentialBlock(auth.Connection)
+            + `<Grids>${gridsContent}</Grids></${doc}>`;
     }
 
     /**
@@ -1643,7 +1700,7 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
                     await this.Sleep(backoffMs(attempt));
                     continue;
                 }
-                throw transportError(err, subject, timeoutMs, auth.Connection.Password);
+                throw transportError(err, subject, timeoutMs, connectionSecrets(auth.Connection));
             }
             if (!isThrottleStatus(wire.Status) || attempt >= retries) return wire;
             const waitMs = throttleWaitMs(wire, attempt);
@@ -1676,20 +1733,83 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
         label: RequestLabel,
         wire: InformzWireResponse,
     ): Record<string, unknown> {
-        const secret = auth.Connection.Password;
+        const secrets = connectionSecrets(auth.Connection);
         const wrapper = auth.Transport.ResponseWrapper;
         if (isThrottleStatus(wire.Status)) throw throttleError(wire, label.Subject);
         const envelope = this.parseXml(wire.Text);
         const fault = envelope ? findSoapFault(envelope) : null;
-        if (fault) throw faultError(classes, label, wire, fault, secret);
-        if (wire.Status < 200 || wire.Status >= 300) throw httpError(wire, label.Subject, secret);
+        if (fault) throw faultError(classes, label, wire, fault, secrets);
+        if (wire.Status < 200 || wire.Status >= 300) throw httpError(wire, label.Subject, secrets);
         const resultText = envelope ? findElementText(envelope, wrapper.toLowerCase(), 0) : null;
         if (resultText === null) throw protocolError(label.Subject, wire, `the body carries no <${wrapper}> element`);
         const document = this.parseXml(resultText);
         if (!document) throw protocolError(label.Subject, wire, `<${wrapper}> is not an XML document`);
         const documentFault = findDocumentFault(document);
-        if (documentFault) throw faultError(classes, label, wire, documentFault, secret);
+        if (documentFault) throw faultError(classes, label, wire, documentFault, secrets);
+        if (auth.Connection.EncryptionKey) {
+            return this.decryptResponsePayload(document, auth.Connection.EncryptionKey, label, wire, secrets);
+        }
         return document;
+    }
+
+    /** Decrypts and decompresses encrypted `<Grids>` or `<Responses>` text payloads in-place when EncryptionKey is set. */
+    private decryptResponsePayload(
+        document: Record<string, unknown>,
+        encryptionKey: string,
+        label: RequestLabel,
+        wire: InformzWireResponse,
+        secrets: readonly string[],
+    ): Record<string, unknown> {
+        const gridResponse = childObject(document, 'gridresponse');
+        if (gridResponse) {
+            const cipher = extractEncryptedContainerText(gridResponse.grids, 'grid');
+            if (cipher !== null) {
+                gridResponse.grids = this.parseEncryptedContainer(cipher, 'Grids', 'grids', encryptionKey, label, wire, secrets);
+            }
+        }
+        const actionResponse = childObject(document, 'actionresponse');
+        if (actionResponse) {
+            const cipher = extractEncryptedContainerText(actionResponse.responses, null);
+            if (cipher !== null) {
+                actionResponse.responses = this.parseEncryptedContainer(cipher, 'Responses', 'responses', encryptionKey, label, wire, secrets);
+            }
+        }
+        return document;
+    }
+
+    private parseEncryptedContainer(
+        cipherText: string,
+        tagName: string,
+        lowerTagName: string,
+        encryptionKey: string,
+        label: RequestLabel,
+        wire: InformzWireResponse,
+        secrets: readonly string[],
+    ): Record<string, unknown> {
+        let innerXml: string;
+        try {
+            innerXml = decompressInformzPayload(decryptInformzPayload(cipherText, encryptionKey));
+        } catch (err) {
+            throw protocolError(
+                label.Subject,
+                wire,
+                redact(
+                    `could not decrypt or decompress the encrypted <${tagName}> payload (${safeMessage(err)}). Verify the configured EncryptionKey matches the Informz brand`,
+                    secrets,
+                ),
+            );
+        }
+        const bodyXml = innerXml.trim().replace(/^<\?xml[^>]*\?>\s*/i, '');
+        if (bodyXml.length === 0) return {};
+        const wrapped = new RegExp(`^<${lowerTagName}\\b`, 'i').test(bodyXml)
+            ? bodyXml
+            : `<${tagName}>${bodyXml}</${tagName}>`;
+        const parsed = this.parseXml(wrapped);
+        if (!parsed || !(lowerTagName in parsed)) {
+            throw protocolError(label.Subject, wire, `the decrypted <${tagName}> payload is not valid XML`);
+        }
+        const container = parsed[lowerTagName];
+        return isPlainObject(container) ? container : {};
     }
 
     /** Parses text as XML when it looks like XML; null for anything else (JSON error bodies, HTML, empty). */
@@ -1873,11 +1993,13 @@ function validateConnection(values: Record<string, unknown>): InformzConnectionC
     const parsed = ZConnectionSettings.safeParse(values);
     const settings = parsed.success ? parsed.data : {};
     const subscribe = parseSubscribeSettings(values);
+    const encryptionKey = readEncryptionKey(values);
     return {
         Username: username,
         Password: password,
         BrandID: brandID,
         BrandName: readText(values, 'BrandName'),
+        EncryptionKey: encryptionKey,
         Region: settings.Region,
         ServiceURL: settings.ServiceURL,
         PageSize: settings.PageSize,
@@ -1983,6 +2105,45 @@ function namespaceFromSoapAction(soapAction: string, operation: string): string 
 
 function configurationError(detail: string): InformzAPIError {
     return new InformzAPIError(`${INTEGRATION_NAME} configuration error: ${detail}.`, 'Configuration', null, {}, null);
+}
+
+function readEncryptionKey(values: Record<string, unknown>): string | undefined {
+    const raw = values.EncryptionKey;
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw !== 'string') {
+        throw configurationError('EncryptionKey must be a 48-character hexadecimal TripleDES key (24 bytes)');
+    }
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return undefined;
+    decodeInformzEncryptionKey(trimmed);
+    return trimmed.length % 2 === 1 ? `0${trimmed}` : trimmed;
+}
+
+function decodeInformzEncryptionKey(keyHex: string): Buffer {
+    const trimmed = keyHex.trim();
+    if (!/^[0-9a-fA-F]+$/.test(trimmed)) {
+        throw configurationError('EncryptionKey must be a 48-character hexadecimal TripleDES key (24 bytes)');
+    }
+    const normalized = trimmed.length % 2 === 1 ? `0${trimmed}` : trimmed;
+    const keyBuf = Buffer.from(normalized, 'hex');
+    if (keyBuf.length !== INFORMZ_TRIPLE_DES_KEY_BYTES) {
+        throw configurationError('EncryptionKey must be a 48-character hexadecimal TripleDES key (24 bytes)');
+    }
+    return keyBuf;
+}
+
+function extractEncryptedContainerText(node: unknown, expectedChildKey: string | null): string | null {
+    if (typeof node === 'string') {
+        const trimmed = node.trim();
+        return trimmed.length > 0 ? trimmed : null;
+    }
+    if (!isPlainObject(node)) return null;
+    if (expectedChildKey && expectedChildKey in node) return null;
+    for (const key of Object.keys(node)) {
+        if (!key.startsWith('@') && key !== '#text') return null;
+    }
+    const text = typeof node['#text'] === 'string' ? node['#text'].trim() : '';
+    return text.length > 0 ? text : null;
 }
 
 function zodIssues(error: z.ZodError): string {
@@ -2170,12 +2331,16 @@ function sameIdentityValue(a: string, b: string): boolean {
  */
 function buildActionDocument(auth: InformzAuthContext, spec: WriteSpec, values: Map<string, string>, fields: WriteFieldValue[]): string {
     const a = spec.Action;
-    return `<${a.document} xmlns="${escapeXml(auth.Transport.MessageNamespace)}">`
-        + credentialBlock(auth.Connection)
-        + `<Actions><${a.action}>`
+    const innerAction = `<${a.action}>`
         + interestDetailsXml(spec.InterestNames, a.interestAction)
         + subscriberDataXml(spec.Elements, values, fields)
-        + `</${a.action}></Actions></${a.document}>`;
+        + `</${a.action}>`;
+    const actionsContent = auth.Connection.EncryptionKey
+        ? encryptInformzPayload(compressInformzPayload(innerAction), auth.Connection.EncryptionKey)
+        : innerAction;
+    return `<${a.document} xmlns="${escapeXml(auth.Transport.MessageNamespace)}">`
+        + credentialBlock(auth.Connection)
+        + `<Actions>${actionsContent}</Actions></${a.document}>`;
 }
 
 function interestDetailsXml(names: string[], interestAction: string): string {
@@ -2619,10 +2784,10 @@ function faultError(
     label: RequestLabel,
     wire: InformzWireResponse,
     fault: ParsedFault,
-    secret: string,
+    secrets: string | readonly string[],
 ): InformzAPIError {
     const classification = classifyFault(fault.Code, classes);
-    const message = redact(faultMessage(classification, label.Request, fault), secret);
+    const message = redact(faultMessage(classification, label.Request, fault), secrets);
     return new InformzAPIError(message, classification, wire.Status, wire.Headers, fault.Code);
 }
 
@@ -2658,14 +2823,14 @@ function throttleError(wire: InformzWireResponse, subject: string): InformzAPIEr
     );
 }
 
-function httpError(wire: InformzWireResponse, subject: string, secret: string): InformzAPIError {
+function httpError(wire: InformzWireResponse, subject: string, secrets: string | readonly string[]): InformzAPIError {
     const contentType = wire.Headers['content-type'];
     const hint = wire.Status >= 300 && wire.Status < 400
         ? ' The redirect was not followed (credentials are never re-posted elsewhere); check the ServiceURL configuration.'
         : (wire.Status === 401 || wire.Status === 403 || wire.Status === 404 ? ' Check the ServiceURL / Region configuration of this connection.' : '');
     const message = `${INTEGRATION_NAME} AAPI answered HTTP ${wire.Status} for ${subject} without a SOAP fault`
         + `${contentType ? ` (content-type ${contentType})` : ''}: ${preview(wire.Text)}.${hint}`;
-    return new InformzAPIError(redact(message, secret), 'HTTP', wire.Status, wire.Headers, null);
+    return new InformzAPIError(redact(message, secrets), 'HTTP', wire.Status, wire.Headers, null);
 }
 
 function protocolError(subject: string, wire: InformzWireResponse, detail: string): InformzAPIError {
@@ -2675,16 +2840,25 @@ function protocolError(subject: string, wire: InformzWireResponse, detail: strin
     );
 }
 
-function transportError(err: unknown, subject: string, timeoutMs: number, secret: string): InformzAPIError {
+function transportError(err: unknown, subject: string, timeoutMs: number, secrets: string | readonly string[]): InformzAPIError {
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     const message = timedOut
         ? `${INTEGRATION_NAME} AAPI request for ${subject} timed out after ${timeoutMs}ms.`
         : `${INTEGRATION_NAME} AAPI transport failure for ${subject}: ${safeMessage(err)}`;
-    return new InformzAPIError(redact(message, secret), 'Transport', null, {}, null, { cause: err });
+    return new InformzAPIError(redact(message, secrets), 'Transport', null, {}, null, { cause: err });
 }
 
-function redact(text: string, secret: string): string {
-    return secret.length >= 3 ? text.split(secret).join('***') : text;
+function connectionSecrets(connection: InformzConnectionConfig): string[] {
+    return connection.EncryptionKey ? [connection.Password, connection.EncryptionKey] : [connection.Password];
+}
+
+function redact(text: string, secrets: string | readonly string[]): string {
+    const list = typeof secrets === 'string' ? [secrets] : secrets;
+    let out = text;
+    for (const secret of list) {
+        if (secret.length >= 3) out = out.split(secret).join('***');
+    }
+    return out;
 }
 
 function preview(text: string): string {

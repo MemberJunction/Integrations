@@ -33,6 +33,10 @@ import {
     InformzAPIError,
     InformzConnector,
     parseInformzWindowCursor,
+    compressInformzPayload,
+    decompressInformzPayload,
+    encryptInformzPayload,
+    decryptInformzPayload,
     formatInformzWindowCursor,
     initialInformzDateWindow,
     nextInformzDateWindow,
@@ -1304,6 +1308,142 @@ describe('InformzConnector', () => {
             expect(doc0).toContain('<Condition><Single><DataElement>modified_date</DataElement><DataValue>2026-01-10T18:59:59</DataValue><Comparator>LTE</Comparator></Single></Condition>');
             expect(doc0).toContain('<StartRow>0</StartRow>');
             expect(gridRequestOf(connector.Requests[1])).toContain('<StartRow>3</StartRow>');
+        });
+    });
+
+    describe('AAPI payload encryption & compression (EncryptionKey)', () => {
+        const SAMPLE_KEY = '1D432EBF6AF4022F603516F17902277A81AFC63CE8ABCDEF';
+        const SAMPLE_COMPRESSED_B64 =
+            'wwEAAB+LCAAAAAAABADsvQdgHEmWJSYvbcp7f0r1StfgdKEIgGATJNiQQBDswYjN5pLsHWlHIymrKoHKZVZlXWYWQMztnbz33nvvvffee++997o7nU4n99'
+            + '//P1xmZAFs9s5K2smeIYCqyB8/fnwfPyIef14Xs7S9XuWffbTIirJYXvz+xbJps+U0/yh9tyiXzWcfzdt29eju3VVWt8u8HhfL86pe'
+            + '/GC8zNu7WbYq7u7t7Dy8u3Nw96OjxyfVcla0RbVsvN+PHr8muGV+9Php1manZb7Il+3RF9odfZY/vut/w81+MivX+dHezu7u9s7D7Z1daSKfEugFYZO1VX30+ZvTx3e9vx'
+            + '/fNZ3d9RD4RnHZG8Ll+ZtboOJ+Jxq9ytt1vXxW5OWsCVE6qdbLtoPL3bD5XUze0f8TAAD//9kAQzzDAQAA';
+        const SAMPLE_CIPHER_B64 =
+            'AWSzCjRcZ5fKYol9DKozQdVNpX4fxArYS6RjGch1fL4Koq+ez7bSRa9taldckOS3f4WCgqsTzoUGW0yb1hGrlYia'
+            + '/98SFF2q7Z23XemMTuZZ5I75Pe+7CQpx8teYevECwKQXRtehiFdzNZSb7k4rkurlSHjVLVqjlZWvUSOvO1ZOJ2UW+hIzji2SOetpVa17RH1Dphm5ETh30Lz9DY7xFNMJfW0XYso1F1zS9gJnYReXxTrg9036dC7L3mWn4gIP5PyRFH5'
+            + '//a1Hxu3QqZmmzLFgXUZVXS/fMvm9eoZ2Umq4qW1LPyYLIEyo2VoxqgOOsR0'
+            + '/jWJGIuEOPiNgh+SVqaH0FpW9mzpfwns9X6Ua+QdFBryzCKKJkAOF1BwCAKx6vqd71PL61q6KGBWoQhzaWH8BfLv0C60yVmv0yX0ySK'
+            + '/K8F/zPUDWR5urb84CUpJMm0PJD2G5ptoAyUtCkgW3VA4eO0CDklODlKycK0HU66q25pBWLfb8mkBO9ND8oTGda4'
+            + '/NE1sNZYTtr7mljCOn1OEG37ioGVLUG2BG1D4DS/50sr4EINJQtfwCI35u7R7PcmSBC2Bbsac=';
+
+        it('matches the documented Higher Logic AAPI TripleDES + gzip test vector byte-for-byte', () => {
+            expect(encryptInformzPayload(SAMPLE_COMPRESSED_B64, SAMPLE_KEY)).toBe(SAMPLE_CIPHER_B64);
+            expect(decryptInformzPayload(SAMPLE_CIPHER_B64, SAMPLE_KEY)).toBe(SAMPLE_COMPRESSED_B64);
+            const xml = decompressInformzPayload(SAMPLE_COMPRESSED_B64);
+            expect(xml).toContain('<Grid type="mailing_instance"');
+            expect(xml).toContain('<DataElement>Count</DataElement>');
+
+            // Round-trip fresh compress -> encrypt -> decrypt -> decompress
+            const roundTripped = decompressInformzPayload(
+                decryptInformzPayload(encryptInformzPayload(compressInformzPayload(xml), SAMPLE_KEY), SAMPLE_KEY)
+            );
+            expect(roundTripped).toBe(xml);
+        });
+
+        it('encrypts GridRequest payloads and decrypts+decompresses encrypted GridResponse payloads', async () => {
+            const ci = companyIntegration(baseConfig({ EncryptionKey: SAMPLE_KEY }));
+            const innerGridResponse =
+                '<Grid type="subscriber">'
+                + '<Record row="1"><Fields>'
+                + '<Field element="subscriber_id">5501</Field>'
+                + '<Field element="email">enc@example.invalid</Field>'
+                + '</Fields></Record>'
+                + '</Grid>';
+            const encryptedResponse = encryptInformzPayload(compressInformzPayload(innerGridResponse), SAMPLE_KEY);
+            const innerDoc =
+                '<GridResponse xmlns="http://partner.informz.net/aapi/2009/08/">'
+                + '<Brand id="9999">Fixture Brand</Brand>'
+                + '<User>fixture-user</User>'
+                + `<Grids>${encryptedResponse}</Grids>`
+                + '</GridResponse>';
+            const escaped = innerDoc.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            connector.Responder = () => ({
+                Status: 200,
+                Headers: { 'content-type': 'text/xml; charset=utf-8' },
+                Text: `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><PostInformzMessageResponse xmlns="http://partner.informz.net/aapi/2009/08/"><PostInformzMessageResult>${escaped}</PostInformzMessageResult></PostInformzMessageResponse></s:Body></s:Envelope>`,
+            });
+
+            const batch = await connector.FetchChanges(fetchContext(ci, 'Subscriber'));
+            expect(batch.Records).toHaveLength(1);
+            expect(batch.Records[0].ExternalID).toBe('5501');
+            expect(batch.Records[0].Fields.email).toBe('enc@example.invalid');
+
+            const sentDoc = gridRequestOf(connector.Requests[0]);
+            expect(sentDoc).not.toContain('<Grid type=');
+            const match = /<Grids>([^<]+)<\/Grids>/.exec(sentDoc);
+            expect(match).not.toBeNull();
+            const decryptedGridXml = decompressInformzPayload(decryptInformzPayload(match![1], SAMPLE_KEY));
+            expect(decryptedGridXml).toContain('<Grid type="subscriber"');
+            expect(decryptedGridXml).toContain('<StartRow>0</StartRow>');
+        });
+
+        it('encrypts ActionRequest payloads and decrypts+decompresses encrypted ActionResponse payloads', async () => {
+            const ci = companyIntegration(baseConfig({
+                EncryptionKey: SAMPLE_KEY,
+                SubscribeInterestNames: ['Newsletter'],
+            }));
+            const encryptedEmptyGrid = encryptInformzPayload(compressInformzPayload('<Grid type="subscriber"/>'), SAMPLE_KEY);
+            const encryptedReadbackGrid = encryptInformzPayload(
+                compressInformzPayload(
+                    '<Grid type="subscriber"><Record row="1"><Fields>'
+                    + '<Field element="subscriber_id">7701</Field>'
+                    + '<Field element="email">enc-new@example.invalid</Field>'
+                    + '<Field element="user_id">9001</Field>'
+                    + '</Fields></Record></Grid>'
+                ),
+                SAMPLE_KEY,
+            );
+            const encryptedActionResp = encryptInformzPayload(
+                compressInformzPayload(
+                    '<Subscribe><ActionStatus><Status>success</Status><Message>1 subscriber added</Message></ActionStatus></Subscribe>'
+                ),
+                SAMPLE_KEY,
+            );
+            const wrapResp = (doc: string): InformzWireResponse => {
+                const escaped = doc.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                return {
+                    Status: 200,
+                    Headers: { 'content-type': 'text/xml; charset=utf-8' },
+                    Text: `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><PostInformzMessageResponse xmlns="http://partner.informz.net/aapi/2009/08/"><PostInformzMessageResult>${escaped}</PostInformzMessageResult></PostInformzMessageResponse></s:Body></s:Envelope>`,
+                };
+            };
+            connector.Responder = (req) => {
+                const doc = gridRequestOf(req);
+                if (doc.includes('<ActionRequest')) {
+                    return wrapResp(`<ActionResponse xmlns="http://partner.informz.net/aapi/2009/08/"><Responses>${encryptedActionResp}</Responses></ActionResponse>`);
+                }
+                // Pre-write readbacks return empty; post-write readback returns the created subscriber
+                const isPostWrite = connector.Requests.some(r => gridRequestOf(r).includes('<ActionRequest'));
+                return wrapResp(`<GridResponse xmlns="http://partner.informz.net/aapi/2009/08/"><Grids>${isPostWrite ? encryptedReadbackGrid : encryptedEmptyGrid}</Grids></GridResponse>`);
+            };
+
+            const res = await connector.CreateRecord({
+                CompanyIntegration: ci,
+                ObjectName: 'Subscriber',
+                Attributes: { email: 'enc-new@example.invalid', user_id: '9001' },
+                ContextUser: {} as UserInfo,
+            });
+
+            expect(res.Success).toBe(true);
+            expect(res.ExternalID).toBe('7701');
+            const actionReq = connector.Requests.find(r => gridRequestOf(r).includes('<ActionRequest'));
+            expect(actionReq).toBeDefined();
+            const actionDoc = gridRequestOf(actionReq!);
+            expect(actionDoc).not.toContain('<Subscribe>');
+            const m = /<Actions>([^<]+)<\/Actions>/.exec(actionDoc);
+            expect(m).not.toBeNull();
+            const decryptedAction = decompressInformzPayload(decryptInformzPayload(m![1], SAMPLE_KEY));
+            expect(decryptedAction).toContain('<Subscribe>');
+            expect(decryptedAction).toContain('<Email>enc-new@example.invalid</Email>');
+        });
+
+        it('rejects a malformed EncryptionKey as a configuration error without echoing the secret', async () => {
+            const badKey = 'NOT-A-VALID-HEX-KEY-SECRET-999';
+            const ci = companyIntegration(baseConfig({ EncryptionKey: badKey }));
+            const err = await captureError(connector.FetchChanges(fetchContext(ci, 'Subscriber')));
+            expect(err.Classification).toBe('Configuration');
+            expect(err.message).toMatch(/EncryptionKey/i);
+            expect(err.message).not.toContain(badKey);
         });
     });
 });
