@@ -151,6 +151,8 @@ const INFORMZ_TRIPLE_DES_ALGORITHM = 'des-ede3-cbc';
 const INFORMZ_TRIPLE_DES_KEY_BYTES = 24;
 /** Fixed 8-byte TripleDES CBC initialization vector required by Informz AAPI payload encryption. */
 const INFORMZ_TRIPLE_DES_IV_HEX = 'FAB87F0C88234FC5';
+const MAX_INVALID_RETURN_FIELD_RETRIES = 15;
+const INVALID_RETURN_FIELD_RE = /['"]?([A-Za-z_][\w.-]*)['"]?\s+is\s+not\s+a\s+valid\s+return\s+field/i;
 
 // ─── Metadata shapes (Zod) ────────────────────────────────────────────────────────────────────────
 // A malformed individual key degrades to `undefined` (`.catch`) instead of discarding the whole blob.
@@ -682,6 +684,9 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
     /** Warnings already logged, so a long sync logs honestly rather than noisily. */
     private readonly warnedOnce = new Set<string>();
 
+    /** Return fields rejected with InvalidReturnField, keyed by serviceURL|brandID|gridType. */
+    private readonly invalidReturnFields = new Map<string, Set<string>>();
+
     /** Active metered migration pacing for the current run. */
     private activePacing: InformzMigrationPacing | null = null;
 
@@ -1168,9 +1173,21 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
         scope.RequestsMade = requestsSoFar + 1;
         if (scope.Action) return this.sendActionRequest(context, url, headers, scope.Action);
         const target = splitGridURL(url, scope.Plan.APIPath);
-        const envelope = this.buildEnvelope(context, scope, target.Page);
-        const wire = await this.sendWithRetry(context, target.ServiceURL, headers, envelope, gridLabel(scope.Plan.GridType).Subject);
-        return this.interpretResponse(context, scope.Plan, target.Page, wire);
+        for (let stripAttempt = 0; ; stripAttempt++) {
+            const envelope = this.buildEnvelope(context, scope, target.Page);
+            const wire = await this.sendWithRetry(context, target.ServiceURL, headers, envelope, gridLabel(scope.Plan.GridType).Subject);
+            try {
+                return this.interpretResponse(context, scope.Plan, target.Page, wire);
+            } catch (err) {
+                const badField = extractInvalidReturnField(err);
+                if (!badField || stripAttempt >= MAX_INVALID_RETURN_FIELD_RETRIES) throw err;
+                if (!this.omitInvalidReturnField(context, scope.Plan, badField)) throw err;
+                this.warnOnce(
+                    `invalid-return-field:${invalidFieldCacheKey(context, scope.Plan.GridType)}:${badField.toLowerCase()}`,
+                    `${LOG_PREFIX} Grid "${scope.Plan.GridType}" rejected return field "${badField}" (InvalidReturnField); omitting it and retrying.`,
+                );
+            }
+        }
     }
 
     protected override GetBaseURL(_companyIntegration: MJCompanyIntegrationEntity, auth: RESTAuthContext): string {
@@ -1546,13 +1563,15 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
         const aliases = cfg.gridTypeAliases ?? [];
         const fieldIndex = this.buildFieldIndex(fields);
         const extra = extraReturnFieldsFor(auth.Connection.ExtraReturnFields, cfg.gridType, aliases);
+        const omitted = this.invalidReturnFields.get(invalidFieldCacheKey(auth, cfg.gridType));
+        const returnFields = buildReturnFields(fields, extra).filter(f => !omitted?.has(f.toLowerCase()));
         return {
             ObjectName: obj.Name,
             APIPath: obj.APIPath,
             GridType: cfg.gridType,
             GridTypeAliases: aliases,
             RequestDocument: cfg.wire?.requestDocument ?? DEFAULT_REQUEST_DOCUMENT,
-            ReturnFields: buildReturnFields(fields, extra),
+            ReturnFields: returnFields,
             FieldIndex: fieldIndex,
             SortField: cfg.sortField ?? null,
             PageSize: auth.Connection.PageSize ?? obj.DefaultPageSize,
@@ -1973,6 +1992,22 @@ export class InformzConnector extends BaseRESTIntegrationConnector {
         if (this.warnedOnce.has(key)) return;
         this.warnedOnce.add(key);
         console.warn(message);
+    }
+
+    /** Removes a rejected return field from the active plan and caches its omission for this brand and grid. */
+    private omitInvalidReturnField(auth: InformzAuthContext, plan: InformzGridPlan, fieldName: string): boolean {
+        const lower = fieldName.toLowerCase();
+        const filtered = plan.ReturnFields.filter(f => f.toLowerCase() !== lower);
+        if (filtered.length === plan.ReturnFields.length || filtered.length === 0) return false;
+        plan.ReturnFields = filtered;
+        const key = invalidFieldCacheKey(auth, plan.GridType);
+        let set = this.invalidReturnFields.get(key);
+        if (!set) {
+            set = new Set<string>();
+            this.invalidReturnFields.set(key, set);
+        }
+        set.add(lower);
+        return true;
     }
 }
 
@@ -2777,6 +2812,17 @@ function classifyFault(code: string | null, classes: InformzFaultClasses): Infor
     if (classes.AuthOrPrecondition.has(key)) return 'AuthOrPrecondition';
     if (classes.RequestDefect.has(key)) return 'RequestDefect';
     return 'Fault';
+}
+
+function invalidFieldCacheKey(auth: InformzAuthContext, gridType: string): string {
+    return `${auth.ServiceURL}|${auth.Connection.BrandID}|${gridType.toLowerCase()}`;
+}
+
+function extractInvalidReturnField(err: unknown): string | null {
+    if (!(err instanceof InformzAPIError)) return null;
+    if ((err.FaultCode ?? '').toLowerCase() !== 'invalidreturnfield') return null;
+    const match = INVALID_RETURN_FIELD_RE.exec(err.message);
+    return match ? match[1].trim() : null;
 }
 
 function faultError(

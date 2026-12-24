@@ -1446,5 +1446,68 @@ describe('InformzConnector', () => {
             expect(err.message).not.toContain(badKey);
         });
     });
+
+    describe('InvalidReturnField self-healing', () => {
+        const invalidFieldFault = (fieldName: string): InformzWireResponse => ({
+            Status: 200,
+            Headers: { 'content-type': 'text/xml; charset=utf-8' },
+            Text: `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><PostInformzMessageResponse xmlns="http://partner.informz.net/aapi/2009/08/"><PostInformzMessageResult>&lt;InformzAAPIFault xmlns=&quot;http://partner.informz.net/aapi/2009/08/&quot;&gt;&lt;Code&gt;InvalidReturnField&lt;/Code&gt;&lt;Reason&gt;'${fieldName}' is not a valid return field.&lt;/Reason&gt;&lt;/InformzAAPIFault&gt;</PostInformzMessageResult></PostInformzMessageResponse></s:Body></s:Envelope>`,
+        });
+
+        it('strips rejected InvalidReturnField entries case-insensitively, retries, and caches omissions for subsequent calls', async () => {
+            const ci = companyIntegration(baseConfig());
+            connector.Responder = (req) => {
+                const doc = gridRequestOf(req);
+                if (doc.includes('<DataElement>cancel_id</DataElement>')) return invalidFieldFault('CANCEL_ID');
+                if (doc.includes('<DataElement>subscriber_upload_id</DataElement>')) return invalidFieldFault('subscriber_upload_id');
+                return gridEnvelope('subscriber', [
+                    { Row: 1, Fields: [['subscriber_id', '8801'], ['email', 'healed@example.invalid']] },
+                ]);
+            };
+
+            const batch1 = await connector.FetchChanges(fetchContext(ci, 'Subscriber'));
+            expect(batch1.Records).toHaveLength(1);
+            expect(batch1.Records[0].ExternalID).toBe('8801');
+            expect(connector.Requests).toHaveLength(3);
+            const finalDoc = gridRequestOf(connector.Requests[2]);
+            expect(finalDoc).not.toContain('<DataElement>cancel_id</DataElement>');
+            expect(finalDoc).not.toContain('<DataElement>subscriber_upload_id</DataElement>');
+
+            // Second call on same brand reuses the cached omissions on attempt 1 (zero extra fault round-trips)
+            connector.Requests = [];
+            const batch2 = await connector.FetchChanges(fetchContext(ci, 'Subscriber'));
+            expect(batch2.Records).toHaveLength(1);
+            expect(connector.Requests).toHaveLength(1);
+            expect(gridRequestOf(connector.Requests[0])).not.toContain('<DataElement>cancel_id</DataElement>');
+        });
+
+        it('isolates cached InvalidReturnField omissions per BrandID', async () => {
+            const ciA = companyIntegration(baseConfig({ BrandID: '1001' }));
+            const ciB = companyIntegration(baseConfig({ BrandID: '2002' }));
+            connector.Responder = (req) => {
+                const doc = gridRequestOf(req);
+                if (doc.includes('<Brand id="1001"') && doc.includes('<DataElement>cancel_id</DataElement>')) {
+                    return invalidFieldFault('cancel_id');
+                }
+                return gridEnvelope('subscriber', [
+                    { Row: 1, Fields: [['subscriber_id', '9901'], ['email', 'brand@example.invalid']] },
+                ]);
+            };
+
+            await connector.FetchChanges(fetchContext(ciA, 'Subscriber'));
+            connector.Requests = [];
+            await connector.FetchChanges(fetchContext(ciB, 'Subscriber'));
+            expect(connector.Requests).toHaveLength(1);
+            expect(gridRequestOf(connector.Requests[0])).toContain('<DataElement>cancel_id</DataElement>');
+        });
+
+        it('rethrows InvalidReturnField when the rejected field is not in ReturnFields', async () => {
+            const ci = companyIntegration(baseConfig());
+            connector.Responder = () => invalidFieldFault('nonexistent_field_xyz');
+            const err = await captureError(connector.FetchChanges(fetchContext(ci, 'Subscriber')));
+            expect(err.FaultCode).toBe('InvalidReturnField');
+            expect(connector.Requests).toHaveLength(1);
+        });
+    });
 });
 
