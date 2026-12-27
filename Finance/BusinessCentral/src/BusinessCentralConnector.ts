@@ -245,7 +245,11 @@ export interface BusinessCentralConnectionConfig {
     MaxPageSize?: number;
     /** Max parent records enumerated when walking a nested access path (guards runaway fan-out). */
     MaxParentFanout: number;
-    /** Emit `$select` when the engine supplies RequestedSourceFields. Docs-unproven for v2.0 → opt-in. */
+    /**
+     * Accepted for existing connections but has NO effect: collection reads never send `$select`, whatever
+     * this is set to. Business Central returns the full record without one, and any list we could send would
+     * hide tenant columns from CustomOverflow. See `BuildCollectionQuery`.
+     */
     UseSelect: boolean;
     /** What to send as `If-Match` when no ETag can be resolved: `wildcard` (`*`) or `fail`. */
     IfMatchFallback: 'wildcard' | 'fail';
@@ -1542,8 +1546,14 @@ export class BusinessCentralConnector extends BaseRESTIntegrationConnector {
     /**
      * Builds the query string for a collection read: the incremental `$filter` (ONLY for objects whose
      * metadata declares both `SupportsIncrementalSync` and an `IncrementalWatermarkField` — a watermark filter
-     * is never sent to an object that does not support it), an optional `$select` narrowing, and a
-     * metadata-DECLARED `$expand`.
+     * is never sent to an object that does not support it), and a metadata-DECLARED `$expand`.
+     *
+     * `ctx.RequestedSourceFields` is deliberately IGNORED and `$select` is NEVER sent, even with
+     * `UseSelect` on. Without `$select` Business Central returns every column the page publishes: the key,
+     * the watermark, the mapped fields, and the tenant columns nobody has declared, which are what
+     * CustomOverflow captures. A `$select` can only take columns away, and a list built from cached or
+     * mapped names can also be invalid: a flattened column such as `customer_displayName` (from an expanded
+     * `customer`) is ours, not the vendor's, and one unknown name fails the whole request.
      *
      * `$expand` is the structural replacement for the legacy driver's N+1 per-record ledger lookups
      * (ContextBC.md §5/§7.3): the related collection rides the SAME response instead of one extra GET per
@@ -1559,10 +1569,6 @@ export class BusinessCentralConnector extends BaseRESTIntegrationConnector {
             const literal = ODataDateTimeOffsetLiteral(ctx.WatermarkValue);
             // Edm.DateTimeOffset literals are UNQUOTED in OData v4; the whole expression is URL-encoded.
             parts.push(`$filter=${encodeURIComponent(`${obj.IncrementalWatermarkField} gt ${literal}`)}`);
-        }
-        const config = this.configCache.get(ctx.CompanyIntegration.ID);
-        if (config?.UseSelect && ctx.RequestedSourceFields && ctx.RequestedSourceFields.length > 0) {
-            parts.push(`$select=${encodeURIComponent(ctx.RequestedSourceFields.join(','))}`);
         }
         const expand = this.DeclaredExpand(obj);
         if (expand.length > 0) {

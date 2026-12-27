@@ -1645,3 +1645,59 @@ describe('record rules — recordFilter (skip non-posting accounts) and parentCo
         expect(Object.keys(result.Records[0].Fields)).not.toContain('dimensionCode');
     });
 });
+
+describe('RequestedSourceFields / UseSelect — a collection read never sends $select', () => {
+    /** A vendor record: declared columns, a tenant column no metadata knows, and an expanded navigation property. */
+    const row = {
+        '@odata.etag': 'W/"1"',
+        id: 'c-1',
+        displayName: 'Adatum',
+        lastModifiedDateTime: '2026-01-02T10:00:00Z',
+        tenantTier: 'Gold',
+        currency: { code: 'USD' },
+    };
+
+    beforeEach(() => {
+        connector.IOFixtures.set('customers', { ...customersIO, Configuration: JSON.stringify({ expand: ['currency'] }) } as MJIntegrationObjectEntity);
+        connector.IOFFixtures.set('io-customers', [...idPK, makeIOF({ Name: 'customer_displayName', Sequence: 2 })]);
+    });
+
+    const requestedLists: Array<[string, string[] | undefined]> = [
+        ['nothing', undefined],
+        ['an empty list', []],
+        ['only the key', ['id']],
+        ['a blank name', ['']],
+        ['blank and annotation names', ['  ', '@odata.etag']],
+        ['a flattened synthetic column', ['customer_displayName']],
+        ['a mapped tenant column', ['displayName', 'tenantTier']],
+    ];
+
+    it.each(requestedLists)('UseSelect on, requesting %s: same request, full record', async (_label, requested) => {
+        connector.Responses.push(ok({ value: [row] }));
+        const batch = await connector.FetchChanges(fetchCtx('customers', makeCI(baseConfig({ UseSelect: true })), {
+            WatermarkValue: '2026-01-01T10:00:00Z',
+            RequestedSourceFields: requested,
+        }));
+
+        const params = new URL(connector.Captured[0].url).searchParams;
+        expect(params.has('$select')).toBe(false);
+        expect(params.get('$filter')).toBe('lastModifiedDateTime gt 2026-01-01T10:00:00.000Z');
+        expect(params.get('$expand')).toBe('currency');
+
+        expect(batch.Records).toHaveLength(1);
+        expect(batch.Records[0].ExternalID).toBe('c-1');
+        expect(batch.Records[0].Fields).toMatchObject({ id: 'c-1', displayName: 'Adatum', tenantTier: 'Gold' });
+        expect(JSON.stringify(batch.Records[0].Fields)).toContain('USD');
+        expect(batch.NewWatermarkValue).toContain('2026-01-02T10:00:00');
+    });
+
+    it('sends no $select on a nested object or with UseSelect off', async () => {
+        for (const useSelect of [true, false]) {
+            connector.Captured = [];
+            connector.Responses.push(ok(journalsList), ok(journalLinesEmpty), ok(journalLinesEmpty));
+            await connector.FetchChanges(fetchCtx('journalLines', makeCI(baseConfig({ UseSelect: useSelect })), { RequestedSourceFields: ['id'] }));
+            expect(connector.Captured.length).toBeGreaterThan(1);
+            for (const request of connector.Captured) expect(new URL(request.url).searchParams.has('$select')).toBe(false);
+        }
+    });
+});

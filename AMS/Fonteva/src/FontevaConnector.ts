@@ -8,6 +8,7 @@ import {
     type ExternalFieldSchema,
     type FetchContext,
     type FetchBatchResult,
+    type FetchWarning,
     type ExternalRecord,
     type CRUDResult,
     type CreateRecordContext,
@@ -67,21 +68,22 @@ interface FontevaConnectionConfig {
     FDServiceBasePath: string;
     /**
      * When true, read fetch routes through the FDService Apex REST domain services
-     * (SearchRequest filter/fields/sort/limit) instead of the default SOQL platform
+     * (SearchRequest filter/sort/limit) instead of the default SOQL platform
      * layer. Default false — the SOQL platform path (reused verbatim from
      * SalesforceConnector) is the proven default; FDService is opt-in per connection.
      */
     UseFDServiceForRead: boolean;
 }
 
-/** FDService SearchRequest parameters (restapi.fonteva.io Search Request section). */
+/**
+ * FDService SearchRequest parameters (restapi.fonteva.io Search Request section).
+ * The documented `fields` param is left out on purpose — see `BuildFDServiceSearchParams`.
+ */
 interface FDServiceSearchParams {
     /** Comma-separated Salesforce Ids to filter by. */
     id?: string;
     /** URL-encoded SOQL WHERE fragment (a.k.a. whereClause). */
     filter?: string;
-    /** Comma-separated field API names to return. */
-    fields?: string;
     /** Comma-separated field API names to sort by. */
     sort?: string;
     /** Sort direction. */
@@ -90,10 +92,34 @@ interface FDServiceSearchParams {
     limit?: number;
 }
 
+/**
+ * Where a multi-page FDService read has got to, sent to the engine as `NextCursor` and back as
+ * `CurrentCursor`. The watermark is returned only with the last page, so what it is computed from travels here.
+ */
+interface FDServiceCursor {
+    /** The Salesforce Id of the last record read. The next page holds only greater Ids. */
+    AfterId: string;
+    /** The time (epoch ms) this read may not move the watermark past. See `FDServiceWatermark`. */
+    Ceiling: number;
+    /** The latest change seen so far (epoch ms), as `FDServiceLatestChange` counts it. */
+    Latest: number;
+    /** Mapped fields no record has carried so far. */
+    Missing: string[];
+}
+
 // ─── Constants ────────────────────────────────────────────────────────
 
 const DEFAULT_MANAGED_PACKAGE_NAMESPACES = ['orderapi', 'eventapi'];
 const DEFAULT_FDSERVICE_BASE_PATH = '/services/apexrest/FDService';
+
+/** The largest offset any time zone has from UTC (+14:00). */
+const MAX_UTC_OFFSET_MS = 14 * 60 * 60 * 1000;
+
+/** Page size for an FDService read when the engine gives none. A read without `limit` could not tell a full page from the end. */
+const DEFAULT_FDSERVICE_PAGE_SIZE = 200;
+
+/** How far before the start of a multi-page FDService read its watermark stays, for clock differences and open transactions. */
+const FDSERVICE_SCAN_MARGIN_MS = 5 * 60 * 1000;
 
 // ─── FontevaConnector ──────────────────────────────────────────────────
 
@@ -124,7 +150,7 @@ const DEFAULT_FDSERVICE_BASE_PATH = '/services/apexrest/FDService';
  *      `ObjectType` is rewritten back to the IO name for engine identity.
  *   3. **FDService domain services** — the `/services/apexrest/FDService/*` Apex
  *      REST services are wired as an opt-in read path with the documented
- *      SearchRequest filter/fields/sort/limit query params.
+ *      SearchRequest filter/sort/limit query params.
  *
  * Discovery is the live global-describe MECHANISM (no baked catalog); the object
  * universe is Declared (docs) + Discovered (runtime describe). Writes use the
@@ -136,6 +162,8 @@ const DEFAULT_FDSERVICE_BASE_PATH = '/services/apexrest/FDService';
 export class FontevaConnector extends SalesforceConnector {
 
     private _fontevaConfig: FontevaConnectionConfig | null = null;
+    /** Whether this instance has read anything through FDService. See {@link MonotonicWatermark}. */
+    private readFDService = false;
 
     // ─── Identity (three-way invariant) ──────────────────────────────
 
@@ -149,6 +177,18 @@ export class FontevaConnector extends SalesforceConnector {
      * Fonteva-scoped filter doesn't quietly inherit a non-authoritative default.
      */
     public override get DiscoveryIsAuthoritative(): boolean { return true; }
+
+    /**
+     * Makes the engine save the watermark an FDService read returns. By default it saves the time a full sync
+     * FINISHED instead, which would skip every record that changed behind the read while later pages were read.
+     *
+     * The engine asks once per object, after its last page, and does not say which object. An instance lives for
+     * one run and may read other objects through SOQL, so this turns true with the first FDService read and stays
+     * true. A SOQL object finished after that saves the latest change it read (`SystemModstamp`) instead of the
+     * finish time. That is never later than what was read, so it can repeat records but not skip any. A
+     * connection without FDService reads keeps the engine's default.
+     */
+    public override get MonotonicWatermark(): boolean { return this.readFDService; }
 
     // ─── Config ──────────────────────────────────────────────────────
 
@@ -298,6 +338,7 @@ export class FontevaConnector extends SalesforceConnector {
         const objCfg = this.GetObjectConfig(ctx.CompanyIntegration, ioName);
 
         if (cfg.UseFDServiceForRead && objCfg?.AccessPath?.fdServicePath) {
+            this.readFDService = true;
             const batch = await this.FetchViaFDService(ctx, objCfg, cfg);
             return this.RewriteObjectType(batch, ioName);
         }
@@ -341,66 +382,142 @@ export class FontevaConnector extends SalesforceConnector {
     // ─── FDService Apex REST domain services ─────────────────────────
 
     /**
-     * Reads records through a Fonteva FDService Apex REST domain service using
-     * the documented SearchRequest parameters (filter / fields / sort / limit).
-     * The connector follows the SystemModstamp watermark by encoding a SOQL WHERE
-     * fragment into the `filter` (a.k.a. whereClause) param.
+     * Reads one page of records through a Fonteva FDService Apex REST domain service using the
+     * documented SearchRequest parameters (filter / sort / limit). FDService returns the wrapper
+     * records (camelCase properties) under `data`, with the universal `id` property carrying the
+     * Salesforce Id.
      *
-     * Idiosyncratic to Fonteva: FDService returns the wrapper records under a
-     * `records` key (camelCase wrapper properties), with the universal `id`
-     * property carrying the Salesforce 18-char Id. There is no documented cursor
-     * token, so pagination is bounded by `limit` and advanced by the watermark on
-     * subsequent syncs (the connector reports the max SystemModstamp it saw).
+     * FDService documents no page token or offset, so the read pages on the Salesforce Id: records are
+     * sorted by Id and each page asks for Ids after the last one read, beside the unchanged watermark
+     * filter. The change time cannot be the page key: it is not unique, and the documented responses carry
+     * only a `LastModifiedDate` without a time zone, which is not the `SystemModstamp` a filter compares.
+     *
+     * A full page means there may be more, so it returns `HasMore`. The watermark comes with the last page only.
      */
     private async FetchViaFDService(
         ctx: FetchContext,
         objCfg: FontevaObjectConfig,
         cfg: FontevaConnectionConfig
     ): Promise<FetchBatchResult> {
+        const cursor = this.ParseFDServiceCursor(ctx.CurrentCursor, ctx.ObjectName);
         const auth = await this.AuthenticateForFonteva(ctx.CompanyIntegration, ctx.ContextUser);
         const servicePath = objCfg.AccessPath?.fdServicePath ?? this.BuildFDServicePath(cfg, objCfg);
 
-        const params = this.BuildFDServiceSearchParams(ctx);
-        const query = this.EncodeFDServiceParams(params);
-        const url = `${this.FontevaApiBase(auth)}${servicePath}${query ? `?${query}` : ''}`;
-        const headers = this.FontevaHeaders(auth);
+        const limit = ctx.BatchSize > 0 ? ctx.BatchSize : DEFAULT_FDSERVICE_PAGE_SIZE;
+        const query = this.EncodeFDServiceParams(this.BuildFDServiceSearchParams(ctx.WatermarkValue, limit, cursor));
+        const url = `${this.FontevaApiBase(auth)}${servicePath}?${query}`;
 
-        const response = await this.MakeFontevaRequest(auth, url, 'GET', headers);
+        const startedAt = Date.now();
+        const response = await this.MakeFontevaRequest(auth, url, 'GET', this.FontevaHeaders(auth));
         if (response.Status < 200 || response.Status >= 300) {
             throw new Error(`Fonteva FDService GET ${url} returned HTTP ${response.Status}: ${this.PreviewFonteva(response.Body)}`);
         }
 
-        const records = this.ParseFDServiceRecords(response.Body, ctx.ObjectName);
-        const newWatermark = this.MaxSystemModstamp(records);
+        const records = response.Status === 204 ? [] : this.ParseFDServiceRecords(response.Body, ctx.ObjectName);
+        const hasMore = records.length >= limit;
+        if (cursor || hasMore) this.AssertFDServicePageOrder(records, cursor?.AfterId, ctx.ObjectName);
 
+        const latest = this.FDServiceLatestChange(records, cursor?.Latest ?? null);
+        const missing = this.FDServiceMissingFields(ctx.RequestedSourceFields, records, cursor);
+        if (hasMore) {
+            const next = this.NextFDServiceCursor(records, latest, missing, cursor?.Ceiling ?? this.FDServiceScanCeiling(startedAt, response.Headers), ctx.ObjectName);
+            return { Records: records, HasMore: true, NextCursor: JSON.stringify(next) };
+        }
+
+        const newWatermark = this.FDServiceWatermark(latest, cursor?.Ceiling ?? null, ctx.WatermarkValue);
+        const anyRead = cursor !== null || records.length > 0;
+        const warnings = anyRead ? this.FDServiceWarnings(ctx.ObjectName, missing, newWatermark) : [];
         return {
             Records: records,
             HasMore: false,
             NewWatermarkValue: newWatermark ?? undefined,
+            ...(warnings.length > 0 ? { Warnings: warnings } : {}),
         };
     }
 
-    /** Builds SearchRequest params from the fetch context (watermark → filter). */
-    private BuildFDServiceSearchParams(ctx: FetchContext): FDServiceSearchParams {
-        const params: FDServiceSearchParams = {
-            limit: ctx.BatchSize > 0 ? ctx.BatchSize : undefined,
-            sort: 'SystemModstamp',
+    /** Reads back a cursor this connector issued, or null on the first page. Throws on anything else, because restarting or guessing could lose records. */
+    private ParseFDServiceCursor(raw: string | undefined, objectName: string): FDServiceCursor | null {
+        if (!raw) return null;
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(raw); } catch { /* reported below */ }
+        if (this.IsPlainObject(parsed)) {
+            const { AfterId, Ceiling, Latest, Missing } = parsed;
+            if (typeof AfterId === 'string' && this.IsFilterSafeId(AfterId) && typeof Ceiling === 'number' && typeof Latest === 'number' && Array.isArray(Missing)) {
+                return { AfterId, Ceiling, Latest, Missing: Missing.filter((m): m is string => typeof m === 'string') };
+            }
+        }
+        throw new Error(`Fonteva FDService cannot continue reading "${objectName}": the page cursor is not one this connector issued (${raw.slice(0, 200)})`);
+    }
+
+    /**
+     * The cursor for the page after a full one. Throws when the read cannot continue safely: the last Id cannot
+     * go in a filter, or no record so far has a change time. In the second case the read would end without a
+     * watermark, and the engine would then save the time it finished, skipping every change made while it ran.
+     */
+    private NextFDServiceCursor(records: ExternalRecord[], latest: number | null, missing: string[], ceiling: number, objectName: string): FDServiceCursor {
+        const afterId = records[records.length - 1].ExternalID;
+        if (!this.IsFilterSafeId(afterId)) {
+            throw new Error(`Fonteva FDService returned a full page of "${objectName}" ending in "${afterId}", which is not a Salesforce Id, so the rest of the records cannot be read`);
+        }
+        if (latest === null) {
+            throw new Error(`Fonteva FDService returned a full page of ${records.length} "${objectName}" record(s) and none carries SystemModstamp or LastModifiedDate, so changes made while the remaining pages are read could not be tracked. Set UseFDServiceForRead to false to read this connection through SOQL.`);
+        }
+        return { AfterId: afterId, Ceiling: ceiling, Latest: latest, Missing: missing };
+    }
+
+    private IsFilterSafeId(id: string): boolean {
+        return /^[A-Za-z0-9]+$/.test(id);
+    }
+
+    /**
+     * Throws unless a page is sorted by Id and holds only Ids after the cursor. A service that ignored `sort` or
+     * `filter` would otherwise make the read skip records, or repeat the same page. Salesforce sorts Ids by
+     * character code; the last three characters of an 18-character Id are only a checksum of the first 15.
+     */
+    private AssertFDServicePageOrder(records: ExternalRecord[], afterId: string | undefined, objectName: string): void {
+        let previous = afterId?.slice(0, 15);
+        for (const { ExternalID } of records) {
+            const id = ExternalID.slice(0, 15);
+            if (previous !== undefined && id <= previous) {
+                throw new Error(`Fonteva FDService returned "${objectName}" records out of Id order (${ExternalID} after ${previous}), so paging through them would lose records. Set UseFDServiceForRead to false to read this connection through SOQL.`);
+            }
+            previous = id;
+        }
+    }
+
+    /** The latest time a multi-page read may save as its watermark: when it started, by the earlier of this machine's clock and the server's, less a margin. */
+    private FDServiceScanCeiling(startedAt: number, headers: Record<string, string> | undefined): number {
+        const serverTime = Date.parse(headers?.['date'] ?? '');
+        return (Number.isNaN(serverTime) ? startedAt : Math.min(startedAt, serverTime)) - FDSERVICE_SCAN_MARGIN_MS;
+    }
+
+    /**
+     * Builds the SearchRequest params for one page (watermark and page cursor → filter).
+     *
+     * `ctx.RequestedSourceFields` is deliberately NOT sent. The vendor documents `fields` only as a way
+     * "to reduce the number of fields that are returned", so sending the mapped fields would drop `id`
+     * (ExternalID), `SystemModstamp` (watermark) and every unmapped column (CustomOverflow). Merging them
+     * with the declared fields does not work either: `fields` takes Salesforce API names
+     * (`OrderApi__Is_Posted__c`), while the declared and mapped names for this path are the camelCase
+     * wrapper names FDService returns (`isPosted`), and a merged list would still hide columns the
+     * metadata does not know about. Leaving `fields` off keeps the service's full response.
+     */
+    private BuildFDServiceSearchParams(watermark: string | null, limit: number, cursor: FDServiceCursor | null): FDServiceSearchParams {
+        const filters: string[] = [];
+        if (watermark) filters.push(`SystemModstamp >= ${this.FormatFDServiceDateTime(watermark)}`);
+        if (cursor) filters.push(`Id > '${cursor.AfterId}'`);
+        return {
+            limit,
+            sort: 'Id',
             sorDir: 'ASC',
+            ...(filters.length > 0 ? { filter: filters.join(' AND ') } : {}),
         };
-        if (ctx.WatermarkValue) {
-            params.filter = `SystemModstamp >= ${this.FormatFDServiceDateTime(ctx.WatermarkValue)}`;
-        }
-        if (ctx.RequestedSourceFields && ctx.RequestedSourceFields.length > 0) {
-            params.fields = ctx.RequestedSourceFields.join(',');
-        }
-        return params;
     }
 
     private EncodeFDServiceParams(params: FDServiceSearchParams): string {
         const usp = new URLSearchParams();
         if (params.id) usp.set('id', params.id);
         if (params.filter) usp.set('filter', params.filter);
-        if (params.fields) usp.set('fields', params.fields);
         if (params.sort) usp.set('sort', params.sort);
         if (params.sorDir) usp.set('sorDir', params.sorDir);
         if (params.limit != null) usp.set('limit', String(params.limit));
@@ -412,40 +529,167 @@ export class FontevaConnector extends SalesforceConnector {
     }
 
     /**
-     * Parses an FDService response into ExternalRecords. FDService wraps records
-     * under a `records` array (each a flat camelCase wrapper object whose `id`
-     * carries the Salesforce Id). Preserves the FULL record into Fields for
-     * custom-column capture — no narrow projection.
+     * Parses an FDService response into ExternalRecords. The documented envelope is
+     * `{ statusMessage, statusCode, metadata, errors, errorMap, data: [...] }`; a
+     * `records` array and a bare array are accepted too. Preserves the FULL record into
+     * Fields for custom-column capture — no narrow projection.
+     *
+     * Throws when the envelope reports an error, or when no record list can be found in
+     * it: reading either as "zero records" would look like a clean, empty sync. Throws too when
+     * any row is an error or has no Id, because accepting the rest would move the watermark past it.
      */
     private ParseFDServiceRecords(body: unknown, objectType: string): ExternalRecord[] {
-        const envelope = body as { records?: unknown[] } | unknown[];
-        const list = Array.isArray(envelope)
-            ? envelope
-            : Array.isArray(envelope?.records) ? envelope.records : [];
-        return list.map(item => {
-            const raw = item as Record<string, unknown>;
-            const id = String(raw['id'] ?? raw['Id'] ?? '');
-            const modstamp = (raw['SystemModstamp'] ?? raw['systemModstamp']) as string | undefined;
+        const failure = this.FDServiceFailure(body);
+        if (failure) throw new Error(`Fonteva FDService reported an error for "${objectType}": ${failure}`);
+        const list = this.FDServiceRecordList(body);
+        if (!list) {
+            throw new Error(`Fonteva FDService returned an unrecognized response for "${objectType}" (expected a list under "data" or "records"): ${this.PreviewFonteva(body)}`);
+        }
+        return list.map((raw, index) => {
+            const stamp = this.FDServiceModifiedAt(raw);
             return {
-                ExternalID: id,
+                ExternalID: this.RequireFDServiceId(raw, index, objectType),
                 ObjectType: objectType,
                 Fields: { ...raw }, // full record pass-through (custom-column capture contract)
-                ModifiedAt: modstamp ? new Date(modstamp) : undefined,
+                ModifiedAt: stamp ? new Date(stamp.Time) : undefined,
             };
         });
     }
 
-    private MaxSystemModstamp(records: ExternalRecord[]): string | null {
-        let max: string | null = null;
-        for (const r of records) {
-            const stamp = (r.Fields['SystemModstamp'] ?? r.Fields['systemModstamp']) as string | undefined;
-            if (stamp && (!max || stamp > max)) max = stamp;
+    /** The Salesforce Id of one returned row. Throws when the row is an error or carries no Id. */
+    private RequireFDServiceId(raw: Record<string, unknown>, index: number, objectType: string): string {
+        if (['errorCode', 'error', 'errors'].some(key => this.HasContent(raw[key]))) {
+            throw new Error(`Fonteva FDService returned an error in place of "${objectType}" record ${index + 1}: ${this.PreviewFonteva(raw)}`);
         }
-        if (!max) return null;
-        const parsed = new Date(max);
-        if (Number.isNaN(parsed.getTime())) return max;
-        // Advance 1ms so the next `>=` filter excludes the boundary cluster (mirrors the SOQL path).
-        return new Date(parsed.getTime() + 1).toISOString();
+        const id = [raw['id'], raw['Id']].find((v): v is string => typeof v === 'string' && v.trim() !== '');
+        if (id === undefined) {
+            throw new Error(`Fonteva FDService returned "${objectType}" record ${index + 1} without an Id: ${this.PreviewFonteva(raw)}`);
+        }
+        return id.trim();
+    }
+
+    /** The record list in an FDService response, or null when there is none. A populated list wins over an empty one. */
+    private FDServiceRecordList(body: unknown): Record<string, unknown>[] | null {
+        const candidates = Array.isArray(body)
+            ? [body]
+            : this.IsPlainObject(body) ? [body['data'], body['records']].filter((v): v is unknown[] => Array.isArray(v)) : [];
+        const list = candidates.find(c => c.length > 0) ?? candidates[0];
+        if (!list || !list.every((item): item is Record<string, unknown> => this.IsPlainObject(item))) return null;
+        return list;
+    }
+
+    /** What an HTTP 200 FDService response says went wrong, or null when it reports no error. */
+    private FDServiceFailure(body: unknown): string | null {
+        if (Array.isArray(body)) {
+            // Salesforce's own error shape: [{ errorCode, message }].
+            const isErrorList = body.length > 0
+                && body.every(item => this.IsPlainObject(item) && 'errorCode' in item && !('id' in item) && !('Id' in item));
+            return isErrorList ? this.PreviewFonteva(body) : null;
+        }
+        if (!this.IsPlainObject(body)) return null;
+        const reported = [body['errors'], body['error'], body['errorMap']].filter(v => this.HasContent(v));
+        const failed = body['success'] === false || Number(body['statusCode'] ?? 0) >= 400;
+        if (reported.length === 0 && !failed) return null;
+        const details = [...reported, body['statusCode'], body['statusMessage'], body['message']].filter(v => this.HasContent(v));
+        return details.length > 0 ? details.map(d => this.PreviewFonteva(d)).join('; ') : 'success = false';
+    }
+
+    private HasContent(value: unknown): boolean {
+        if (value === null || value === undefined || value === false || value === '') return false;
+        if (Array.isArray(value)) return value.length > 0;
+        return typeof value === 'object' ? Object.keys(value).length > 0 : true;
+    }
+
+    private IsPlainObject(value: unknown): value is Record<string, unknown> {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+    }
+
+    /**
+     * When a wrapper record last changed: `SystemModstamp`, else `LastModifiedDate`. The documented
+     * Get Orders response carries only the latter, and the wrappers return either casing, often null.
+     *
+     * Fonteva documents the value as `2022-10-19 03:19:11`, without a time zone. It is read as UTC, never
+     * in this machine's own zone, and `Zoneless` tells the watermark that the true instant is uncertain.
+     */
+    private FDServiceModifiedAt(raw: Record<string, unknown>): { Time: number; Zoneless: boolean } | null {
+        for (const key of ['SystemModstamp', 'systemModstamp', 'LastModifiedDate', 'lastModifiedDate']) {
+            const value = raw[key];
+            if (typeof value !== 'string' || value.trim() === '') continue;
+            const text = value.trim();
+            const zoneless = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text);
+            const time = new Date(zoneless ? `${text.replace(' ', 'T')}Z` : text).getTime();
+            if (!Number.isNaN(time)) return { Time: time, Zoneless: zoneless };
+        }
+        return null;
+    }
+
+    /**
+     * The latest change in a page or before it, +1ms so the next `>=` filter excludes the boundary cluster
+     * (mirrors the SOQL path). A time without a zone counts as up to 14 hours earlier (the largest UTC
+     * offset), which re-reads a few records instead of skipping changes. Null when nothing carries a time.
+     */
+    private FDServiceLatestChange(records: ExternalRecord[], previous: number | null): number | null {
+        let latest = previous;
+        for (const record of records) {
+            const stamp = this.FDServiceModifiedAt(record.Fields);
+            if (!stamp) continue;
+            const time = stamp.Zoneless ? stamp.Time - MAX_UTC_OFFSET_MS : stamp.Time + 1;
+            latest = latest === null ? time : Math.max(latest, time);
+        }
+        return latest;
+    }
+
+    /**
+     * The next watermark: the latest change seen, but never past the ceiling of a multi-page read. Such a read
+     * is in Id order, so a record can change after its page was read while a later page shows a newer change;
+     * staying before the start of the read makes the next sync pick the first change up. `LastModifiedDate` is
+     * never later than the `SystemModstamp` the filter uses, so the result can fall before `current`; the
+     * watermark never moves back for that.
+     */
+    private FDServiceWatermark(latest: number | null, ceiling: number | null, current: string | null): string | null {
+        if (latest === null) return null;
+        const next = ceiling === null ? latest : Math.min(latest, ceiling);
+        const currentTime = current ? new Date(this.FormatFDServiceDateTime(current)).getTime() : NaN;
+        return current && currentTime >= next ? current : new Date(next).toISOString();
+    }
+
+    /** The mapped fields that no record of this read has carried so far. */
+    private FDServiceMissingFields(requested: string[] | undefined, records: ExternalRecord[], cursor: FDServiceCursor | null): string[] {
+        const candidates = cursor?.Missing ?? [...new Set((requested ?? []).map(f => f.trim()))].filter(name => name !== '');
+        return candidates.filter(name => !records.some(r => this.CarriesField(r.Fields, name)));
+    }
+
+    /** Diagnostics for what a finished FDService read could not deliver. */
+    private FDServiceWarnings(objectName: string, missing: string[], newWatermark: string | null): FetchWarning[] {
+        const warnings: FetchWarning[] = [];
+        if (missing.length > 0) {
+            warnings.push({
+                Code: 'FDSERVICE_FIELDS_MISSING',
+                Message: `FDService does not return mapped field(s) ${missing.join(', ')} for "${objectName}", so they stay empty. If they are Salesforce or custom fields, set UseFDServiceForRead to false to read this connection through SOQL.`,
+                Data: { object: objectName, fields: missing },
+            });
+        }
+        if (newWatermark === null) {
+            warnings.push({
+                Code: 'FDSERVICE_NO_WATERMARK',
+                Message: `No "${objectName}" record FDService returned carries SystemModstamp or LastModifiedDate, so this read cannot tell how far it got. Set UseFDServiceForRead to false to sync incrementally through SOQL.`,
+                Data: { object: objectName },
+            });
+        }
+        return warnings;
+    }
+
+    /**
+     * Whether a wrapper record supplies a mapped field. Names match exactly, as the engine reads them. The
+     * engine flattens nested objects to `parent_child`, so a mapped `parent_child` counts as supplied when
+     * the record has that child, or when `parent` is null and so has no children to show.
+     */
+    private CarriesField(fields: Record<string, unknown>, name: string): boolean {
+        if (name in fields) return true;
+        return Object.entries(fields).some(([key, value]) => {
+            if (!name.startsWith(`${key}_`)) return false;
+            return value === null || (this.IsPlainObject(value) && this.CarriesField(value, name.slice(key.length + 1)));
+        });
     }
 
     private BuildFDServicePath(cfg: FontevaConnectionConfig, objCfg: FontevaObjectConfig): string {

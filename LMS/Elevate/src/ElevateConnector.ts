@@ -86,7 +86,7 @@ import { parseReportsCatalog, type CatalogResource } from './ReportsCatalogPage.
 const MAX_SELECTOR_REPAIRS = 8;
 
 /** Hard ceiling on requests one object's chunked salvage may spend converging in a single fetch. */
-const MAX_CHUNK_REQUESTS = 24;
+const MAX_CHUNK_REQUESTS = 32;
 
 /** Maximum times a single windowed query is halved when the door reports truncation. */
 const MAX_WINDOW_SPLIT_DEPTH = 12;
@@ -143,6 +143,29 @@ interface ElevateReadColumn {
     WireSelector: string;
     /** Path into the response row where the value actually lands (e.g. `['product','title']`). */
     ResponsePath: string[];
+    /** Whether it is (part of) the object's key. */
+    IsKey: boolean;
+    /** Whether schema sync added it (`MetadataSource` Discovered): seen on this site, but not proven requestable. */
+    Discovered: boolean;
+}
+
+/** The checked `fields` allow-list for one data read. Everything in it is a wire selector. */
+interface ElevateSelection {
+    /** Every selector to send. */
+    Selectors: string[];
+    /** The part the object needs to be read safely: its key columns and its watermark. */
+    Required: string[];
+    /** The object's readable key columns, the ones chunks are joined on. */
+    KeyColumns: ElevateReadColumn[];
+    /**
+     * Selectors the object can be read without: proven learned names, mapped catalog names, and columns that
+     * schema sync saved as Discovered. Empty when nothing else would be left to ask for.
+     */
+    Optional: string[];
+    /** The part of `Optional` that schema sync saved. On an object without a key these columns identify its records. */
+    Saved: string[];
+    /** Mapped names, and on an object without a readable key saved Discovered ones, that no probe has proven yet. */
+    Unproven: string[];
 }
 
 /** One consecutive, non-overlapping date window of a chunked bulk pull. */
@@ -202,8 +225,9 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
     /**
      * Learned field names this connection's door has PROVEN it accepts on a read, per connection+object.
      * Only these are ever allowed to join a DATA read's `fields` allow-list — see {@link VerifyLearnedFields}.
+     * Lower-cased name → the spelling the door accepted.
      */
-    private verifiedFieldNames = new Map<string, Set<string>>();
+    private verifiedFieldNames = new Map<string, Map<string, string>>();
     /** One sampled value per discovered field name, used ONLY for runtime type inference. */
     private discoveredSamples = new Map<string, Map<string, unknown>>();
 
@@ -213,10 +237,21 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
      * once per object.
      */
     private catalogPage = new Map<string, CatalogResource[] | null>();
-    /** Field names this connection's door REJECTED — never requested again for that object. */
+    /** Lower-cased field names this connection's door REJECTED — never requested again for that object. */
     private rejectedFieldNames = new Map<string, Set<string>>();
-    /** Columns whose report dies even when fetched alone (unexplained 500) — quarantined per connection. */
-    private volumeQuarantined = new Map<string, Set<string>>();
+    /** Lower-cased names metadata bars from reads (write-only columns), per connection+object. See {@link ExcludedReadNames}. */
+    private excludedFieldNames = new Map<string, Set<string>>();
+    /**
+     * Sets of optional columns (lower-cased) that made an object's report fail together, per connection+object,
+     * see {@link RunReportQuery}. A set is left out of every read that would ask for all of it. Any other column,
+     * such as one mapped later, is still asked for.
+     */
+    private skippedOptional = new Map<string, Set<string>[]>();
+    /**
+     * Columns that failed alone with a 500 that names nothing, per connection+object. The door may simply be
+     * down, so they only count as rejected once a read without them succeeds. Forgotten at the next fetch.
+     */
+    private suspectFields = new Map<string, Map<string, string>>();
     /** Proven field chunkings per connection+object, so later fetches skip the doomed full request. */
     private chunkPlans = new Map<string, string[][]>();
     /** Declared resources this connection accepted a probe query for. Absence NEVER deactivates. */
@@ -442,7 +477,8 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
 
         const key = this.CacheKey(companyIntegration, objectName);
         const samples = this.discoveredSamples.get(key);
-        const rejected = this.rejectedFieldNames.get(key) ?? new Set<string>();
+        // A write-only column must not come back as a readable one under its wire alias.
+        for (const name of this.excludedFieldNames.get(key) ?? []) claimed.add(name);
         const extra: ExternalFieldSchema[] = [];
 
         // The site's own catalog page documents this resource's full field list. Fold it in FIRST:
@@ -455,14 +491,14 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             const resource = page.find(r => r.Name.toLowerCase() === wire.toLowerCase())
                 ?? page.find(r => r.Name.toLowerCase() === objectName.toLowerCase());
             for (const f of resource?.Fields ?? []) {
-                if (claimed.has(f.Name.toLowerCase()) || rejected.has(f.Name)) continue;
+                if (claimed.has(f.Name.toLowerCase()) || this.IsRejected(key, f.Name)) continue;
                 claimed.add(f.Name.toLowerCase());
                 const schema = this.SchemaForDiscoveredField(f.Name, samples?.get(f.Name));
                 extra.push(f.Description ? { ...schema, Description: f.Description } : schema);
             }
         }
         for (const name of this.SortedNames(this.discoveredFieldNames.get(key))) {
-            if (claimed.has(name.toLowerCase()) || rejected.has(name)) continue;
+            if (claimed.has(name.toLowerCase()) || this.IsRejected(key, name)) continue;
             // Labels-only names stay display metadata. `response.labels` flattens RELATED resources'
             // label groups into this resource's dictionary (categories_labels_sum5 on Product), and the
             // door rejects an entire query over one unknown selector — so a name becomes a queryable
@@ -589,11 +625,18 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             // cause is fixed.
             console.log(`[elevate][synthetic] "${ctx.ObjectName}" resource=${synth.Object.Configuration} columns=${synth.Columns.length} selectors=[${synth.Columns.map(c => c.WireSelector).slice(0, 8).join(',')}]`);
         }
+        this.excludedFieldNames.set(this.CacheKey(companyIntegration, obj.Name), this.ExcludedReadNames(iofs));
         const auth = await this.Authenticate(companyIntegration, ctx.ContextUser);
         const route = this.ReadRouteFor(obj, companyIntegration);
         const warnings: FetchWarning[] = [];
 
-        const windowField = this.WindowFieldFor(obj);
+        // A suspicion the last fetch could not settle proves nothing about this one.
+        this.suspectFields.delete(this.CacheKey(companyIntegration, obj.Name));
+        const requestable = await this.RequestableSelectorsFor(companyIntegration, ctx.ContextUser, route, iofs);
+        columns = this.WithSiteSpelling(companyIntegration, obj, columns, requestable);
+        const watermarkColumn = this.WatermarkColumnFor(obj, columns);
+
+        const windowField = watermarkColumn?.WireSelector ?? this.WindowFieldFor(obj);
         const plan = this.BuildWindowPlan(companyIntegration, ctx, windowField);
         // Chunk a BULK pull; keep a short delta as ONE precise `>=` query. Day-granularity windows
         // deliberately re-read the whole boundary day, which is safe but wasteful for a five-minute
@@ -611,11 +654,10 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         // name off the data path entirely: Elevate's allow-list is all-or-nothing, so a speculative name in
         // a data read puts every row of the object behind a guess.
         const firstFilters = windows.length === 0
-            ? this.WatermarkFilter(obj, ctx)
+            ? this.WatermarkFilter(obj, ctx, windowField)
             : this.WindowWireFilter(windowField as string, windows[0]);
         await this.VerifyLearnedFields(auth, companyIntegration, obj, route, columns, firstFilters, warnings);
 
-        const requestable = await this.RequestableSelectorsFor(companyIntegration, ctx.ContextUser, route, iofs);
         let rows: Record<string, unknown>[] = [];
         let nextWindowStart: string | undefined;
 
@@ -623,7 +665,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             // No declared date field, no lower bound to chunk from, or a delta that fits one chunk: ONE
             // query, and the completeness tripwire inside RunReportQuery is what proves it actually
             // returned everything.
-            const filters = this.WatermarkFilter(obj, ctx);
+            const filters = this.WatermarkFilter(obj, ctx, windowField);
             rows = await this.RunReportQuery(auth, companyIntegration, obj, route, columns, filters, warnings, ctx, requestable);
         } else {
             for (let i = 0; i < windows.length; i++) {
@@ -639,9 +681,10 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         }
 
         const pkNames = this.PrimaryKeyNames(iofs);
-        const records = rows.map(raw => this.ToElevateRecord(
-            this.applyTransformPreservingKeys(raw, obj, iofs), ctx.ObjectName, pkNames, columns, obj,
-        ));
+        const records = rows.map(raw => this.WithRequestedNames(this.ToElevateRecord(
+            this.WithColumnNames(this.applyTransformPreservingKeys(raw, obj, iofs), columns), ctx.ObjectName, pkNames, columns, watermarkColumn,
+        ), ctx.RequestedSourceFields, requestable));
+        this.AssertDistinctIdentities(companyIntegration, obj, columns, ctx, requestable, records);
 
         const result: FetchBatchResult = {
             Records: records,
@@ -652,7 +695,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
 
         // Max-SEEN watermark, and only on a batch that completed without throwing: a mid-iteration
         // failure propagates out of this method, so the watermark is never advanced over a partial read.
-        const watermark = this.MaxWatermark(obj, rows);
+        const watermark = this.MaxWatermark(watermarkColumn, rows);
         if (watermark != null) result.NewWatermarkValue = watermark;
         return result;
     }
@@ -1032,12 +1075,17 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
      *   • THE COMPLETENESS TRIPWIRE — `response.count` is the door's own total for the query; when it
      *     exceeds `response.items.length` the read was silently truncated, which is the only protection
      *     that survives above the 29,003 rows the probe actually measured.
-     *   • THE ALLOW-LIST REPAIR — a SAFETY NET for DECLARED columns (a wrong `wireSelector` in metadata):
-     *     the door rejects the WHOLE query for one unrecognised column and names the offender, so that name
-     *     is dropped, remembered and the query retried. Runtime-discovered names never rely on it — they
-     *     are proven out of band by {@link VerifyLearnedFields} before they may enter a data read — and the
-     *     repair refuses to act when the named column was not in the request it just sent, because dropping
-     *     it changes nothing and the retry would replay an identical, already-failed call.
+     *   • THE ALLOW-LIST REPAIR — a SAFETY NET for DECLARED columns (a wrong `wireSelector` in metadata)
+     *     and mapped catalog columns: the door rejects the WHOLE query for one unrecognised column and
+     *     names the offender, so that name is dropped, remembered and the query retried. Runtime-discovered
+     *     names never rely on it — they are proven out of band by {@link VerifyLearnedFields} before they
+     *     may enter a data read — and the repair refuses to act when the named column was not in the
+     *     request it just sent, because dropping it changes nothing and the retry would replay an
+     *     identical, already-failed call.
+     *
+     * The repair covers every request a read can make: the full report, a replayed chunk plan and a fresh
+     * chunked salvage. {@link SelectionFor} re-checks the reduced list each time, so a repair can never
+     * continue without the key or the watermark.
      */
     private async RunReportQuery(
         auth: ElevateAuthContext,
@@ -1048,115 +1096,237 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         filters: Record<string, unknown> | null,
         warnings: FetchWarning[],
         ctx?: FetchContext,
-        requestable?: Set<string>,
+        requestable?: Map<string, string>,
     ): Promise<Record<string, unknown>[]> {
         const key = this.CacheKey(companyIntegration, obj.Name);
         const url = this.JoinURL(this.GetBaseURL(companyIntegration, auth), route.Door);
         const headers = this.BuildHeaders(auth);
 
-        // A connection that already proved this object only answers in field chunks goes straight to
-        // the proven chunking — replaying the doomed full request would just spend the door's time
-        // twice. A stale plan (selector drift, a chunk dying again) falls through to the normal path.
-        if (this.chunkPlans.has(key)) {
-            const planSelectors = this.SelectorsFor(companyIntegration, obj, columns, ctx, requestable);
-            const replayed = await this.ChunkedReportSalvage(
-                auth, companyIntegration, obj, route, filters, warnings, planSelectors,
-                this.chunkPlans.get(key),
-            );
-            if (replayed != null) return replayed;
-            this.chunkPlans.delete(key);
-        }
-
         let retried500 = false;
-        for (let repair = 0; repair <= MAX_SELECTOR_REPAIRS; repair++) {
-            const selectors = this.SelectorsFor(companyIntegration, obj, columns, ctx, requestable);
-            if (selectors.length === 0) {
-                // Say WHICH input was empty: "no fields reached the connector" (columns=0 — a cold or empty field
-                // read) and "fields filtered out" (columns>0) are different bugs with the same message otherwise.
-                const rejectedCount = (this.rejectedFieldNames.get(key) ?? new Set<string>()).size;
-                const wantedCount = ctx?.RequestedSourceFields?.length ?? 0;
-                throw new Error(
-                    `[elevate] No read-surface columns are declared for "${obj.Name}", so no \`fields\` allow-list ` +
-                    'can be built. Elevate returns ONLY the columns a request names, so a fieldless query is useless. ' +
-                    `[diag: object=${obj.ID} columns=${columns.length} requestable=${requestable ? requestable.size : 'none'} ` +
-                    `rejected=${rejectedCount} requestedSourceFields=${wantedCount}]`,
-                );
-            }
+        let isolated = false;
+        let leaveOut = new Set<string>();
+        let skipped: string[] = [];
+        const mapped = new Set((ctx?.RequestedSourceFields ?? []).map(name => name.trim().toLowerCase()));
+        let fullSelectors: string[] | null = null;
+        let repairs = 0;
+
+        const query = async (selectors: string[]): Promise<Record<string, unknown>[]> => {
             const body = this.BuildEnvelope(companyIntegration, route.Resource, selectors, filters);
-            try {
-                const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, body);
-                const rows = this.NormalizeResponse(response.Body, route.DataKey);
-                // DIAG: the fact. resource, selector count, filters shape, rows the door returned.
-                console.log(`[elevate][query] "${obj.Name}" resource=${route.Resource} selectors=${selectors.length} filters=${filters ? JSON.stringify(filters).slice(0,120) : 'none'} -> rows=${rows.length}`);
-                this.LearnLabels(key, response.Body, route, rows);
-                this.CheckCompleteness(obj, response.Body, route, rows.length, filters, warnings);
-                return rows;
-            } catch (err) {
-                // A catch binding is `unknown` under a `strict` tsconfig (the Open App package compiles with
-                // `useUnknownInCatchVariables`), so narrow ONCE, here, on the only error shape this repair
-                // can act on. Anything else — a transport failure, an abort — is rethrown untouched, which is
-                // exactly what the previous `instanceof ? ... : null` expression did; this form just gives the
-                // rest of the handler a typed `err` instead of a cast at every use.
-                if (!(err instanceof ElevateAPIError)) throw err;
-                const rejected = err.Classification.UnknownField;
-                if (rejected == null) {
-                    // Only the UNEXPLAINED 500 retries: a classified rejection (unknown resource,
-                    // unknown field) is deterministic and replaying it is pure waste. An unexplained
-                    // 500 is the door failing the report itself, not naming a bad column —
-                    // the same query has answered 71k rows one day and 500 the next. ONE bounded retry
-                    // absorbs that flake; a repeat is a real fault and propagates. repair-- so the
-                    // retry never spends the selector-repair budget.
-                    if (!retried500 && err.Classification.Reason === 'http-500') {
-                        retried500 = true;
-                        repair--;
-                        await new Promise((res) => setTimeout(res, 2500));
-                        continue;
-                    }
-                    if (err.Classification.Reason === 'http-500') {
-                        // Twice-confirmed unexplained 500: on some sites report cost is additive per
-                        // column and anything slow is killed mid-generation, so the full allow-list can
-                        // be unfetchable while every subset answers. Try fetching in PK-joined chunks
-                        // before giving the object up.
-                        const salvaged = await this.ChunkedReportSalvage(
-                            auth, companyIntegration, obj, route, filters, warnings, selectors,
-                        );
-                        if (salvaged != null) return salvaged;
-                    }
-                    throw err;
+            const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, body);
+            const rows = this.NormalizeResponse(response.Body, route.DataKey);
+            // DIAG: the fact. resource, selector count, filters shape, rows the door returned.
+            console.log(`[elevate][query] "${obj.Name}" resource=${route.Resource} selectors=${selectors.length} filters=${filters ? JSON.stringify(filters).slice(0,120) : 'none'} -> rows=${rows.length}`);
+            this.LearnLabels(key, response.Body, route, rows);
+            this.CheckCompleteness(obj, response.Body, route, rows.length, filters, warnings);
+            return rows;
+        };
+
+        /**
+         * Accepts rows, and remembers the columns they were read without: that the read works without them shows
+         * the door is up and they are at fault. Because an outage can also end between two requests, the full
+         * request first gets one more chance. Leaving out a good column would clear it in every record, and
+         * change the ExternalID of records that are identified by a hash of their columns.
+         *
+         * That request proves nothing about one of several suspects, because one bad column fails it for all, nor
+         * about a learned column, which no data read may carry before it is proven. Those are each asked for alone
+         * once more, now that the door has answered. Returns null when some of them answer too: the caller reads
+         * again, with those.
+         */
+        const accept = async (rows: Record<string, unknown>[]): Promise<Record<string, unknown>[] | null> => {
+            let suspects = [...(this.suspectFields.get(key)?.values() ?? [])];
+            const full = fullSelectors?.filter(s => !this.IsRejected(key, s)) ?? [];
+            const inFull = new Set(full.map(s => s.toLowerCase()));
+            let explained = false; // the full request failed over a column it named, which clears the suspects
+            if ([...suspects, ...skipped].some(s => inFull.has(s.toLowerCase()))) {
+                const complete = await query(full).catch(err => {
+                    if (!this.IsColumnFailure(err)) throw err;
+                    explained = err.Classification.UnknownField != null;
+                    return null;
+                });
+                if (complete != null) {
+                    rows = complete;
+                    skipped = [];
+                    leaveOut = new Set();
+                    suspects = suspects.filter(s => !inFull.has(s.toLowerCase()));
                 }
-                if (repair === MAX_SELECTOR_REPAIRS) throw err;
-                if (!selectors.some(s => s.toLowerCase() === rejected.toLowerCase())) {
-                    // The door named a column this request did NOT ask for. The all-or-nothing repair has
-                    // nothing to act on: dropping the name changes no byte of the envelope, so retrying can
-                    // only replay an identical, already-failed request against a rate-limited door until the
-                    // repair budget runs out — and the eventual error still points at the field selector,
-                    // which is NOT where the fault is. Fail immediately, and say which request was actually
-                    // sent so the next reader looks at the routing rather than the columns.
-                    throw new ElevateAPIError(
-                        `${err.message} — but "${rejected}" was NOT in this request's \`fields\` allow-list ` +
-                        `(sent: ${selectors.slice(0, 12).join(', ')}${selectors.length > 12 ? ', …' : ''}), so the ` +
-                        'all-or-nothing repair cannot act on it. The rejection does not describe the request ' +
-                        `that was sent for "${obj.Name}" — check the door/resource routing, not the selector.`,
-                        err.Status,
-                        err.Headers,
-                        err.Classification,
-                    );
+            }
+            this.suspectFields.delete(key);
+            let failedAgain = suspects;
+            if (suspects.length > 1 || explained || suspects.some(s => !inFull.has(s.toLowerCase()))) {
+                try {
+                    for (const name of suspects) await this.VerifyFieldSubset(auth, companyIntegration, obj, route, filters, key, [name], warnings);
+                } catch (err) {
+                    // An outage. Without a column nobody mapped or saved the rows are complete, so they still count.
+                    if (suspects.some(s => inFull.has(s.toLowerCase()) || mapped.has(s.toLowerCase()))) throw err;
+                    this.suspectFields.delete(key);
+                    return rows;
                 }
-                this.RememberRejected(key, rejected);
-                this.WarnOnce(
-                    `rejected-field:${key}:${rejected}`,
-                    `[elevate] The door rejected column "${rejected}" on "${obj.Name}" and Elevate's \`fields\` ` +
-                    'allow-list is ALL-OR-NOTHING, so the whole query failed. Dropping that column for this ' +
-                    'connection and retrying. If it is a DECLARED column, the metadata wire selector is wrong.',
-                );
+                failedAgain = suspects.filter(name => this.IsSuspect(key, name));
+                this.suspectFields.delete(key);
+            }
+            for (const name of failedAgain) this.RejectSuspect(key, obj, name, warnings);
+            if (suspects.some(name => !this.IsRejected(key, name))) return null;
+            if (skipped.length > 0) {
+                this.skippedOptional.set(key, [...(this.skippedOptional.get(key) ?? []), new Set(skipped.map(s => s.toLowerCase()))]);
                 warnings.push({
-                    Code: 'FIELD_REJECTED',
-                    Message: `Elevate rejected column "${rejected}" on "${obj.Name}"; it was dropped from the read selector.`,
-                    Data: { objectName: obj.Name, field: rejected },
+                    Code: 'ADDED_FIELDS_SKIPPED',
+                    Message: `"${obj.Name}" could only be read without the mapped or discovered column(s) ${skipped.join(', ')}: with them the door failed the whole report without naming a column. They are left out for the rest of this run.`,
+                    Data: { objectName: obj.Name, fields: skipped },
                 });
             }
+            return rows;
+        };
+
+        for (;;) {
+            const selection = this.CurrentSelection(companyIntegration, obj, columns, ctx, requestable, leaveOut);
+            const selectors = selection.Selectors;
+            const salvage = (plan?: string[][]): Promise<Record<string, unknown>[] | null> =>
+                this.ChunkedReportSalvage(auth, companyIntegration, obj, route, filters, warnings, selection, plan);
+            let failure: ElevateAPIError;
+            try {
+                // A connection that already proved this object only answers in field chunks goes straight to
+                // the proven chunking — replaying the doomed full request would just spend the door's time
+                // twice. A stale plan (selector drift, a chunk dying again) falls through to the normal path.
+                const plan = this.chunkPlans.get(key);
+                if (plan) {
+                    const replayed = await salvage(plan);
+                    if (replayed != null) {
+                        const accepted = await accept(replayed);
+                        if (accepted) return accepted;
+                        continue;
+                    }
+                    this.chunkPlans.delete(key);
+                }
+                const accepted = await accept(await query(selectors));
+                if (accepted) return accepted;
+                continue;
+            } catch (err) {
+                // Anything that is not this door's own answer (a transport failure, an abort) is not repairable.
+                if (!(err instanceof ElevateAPIError)) throw err;
+                failure = err;
+            }
+
+            if (failure.Classification.UnknownField == null) {
+                // Only the UNEXPLAINED 500 is worth another request: a classified rejection (unknown resource)
+                // is deterministic and replaying it is pure waste.
+                if (failure.Classification.Reason !== 'http-500') throw failure;
+                if (!retried500) {
+                    // The same query has answered 71k rows one day and 500 the next. ONE bounded retry absorbs
+                    // that flake; a repeat is a real fault.
+                    retried500 = true;
+                    await new Promise((res) => setTimeout(res, 2500));
+                    continue;
+                }
+                fullSelectors ??= selectors;
+                // A mapped column the catalog page lists, or a saved Discovered one, that the door cannot serve also
+                // fails like this. Ask for the unproven ones apart from the data, and read on without those it refuses.
+                if (!isolated && selection.Unproven.length > 0) {
+                    isolated = true;
+                    // Isolating one column among many takes many requests, so first make sure there is something to
+                    // find: a door that fails without the optional columns too is down, or the report too heavy.
+                    const baseline = selectors.filter(s => !selection.Optional.includes(s));
+                    if (selection.KeyColumns.length === 0 && selection.Unproven.length > 1 && !selection.Unproven.some(name => baseline.includes(name))) {
+                        try {
+                            await query(baseline);
+                        } catch (err) {
+                            if (!(err instanceof ElevateAPIError) || err.Classification.UnknownField == null) throw err;
+                        }
+                    }
+                    await this.VerifyFieldSubset(auth, companyIntegration, obj, route, filters, key, selection.Unproven, warnings);
+                    if (selection.Unproven.some(name => this.IsRejected(key, name) || this.IsSuspect(key, name))) continue;
+                }
+                // Otherwise the report is too heavy: on some sites its cost is additive per column and anything
+                // slow is killed mid-generation, so the full allow-list can be unfetchable while every subset
+                // answers. Fetch it in PK-joined chunks. An object with no readable key cannot be joined, so
+                // there the optional columns go first.
+                const extras = selection.Optional.length > 0;
+                let named: ElevateAPIError | null = null;
+                if (!extras || selection.KeyColumns.length > 0) {
+                    try {
+                        const salvaged = await salvage();
+                        if (salvaged != null) {
+                            const accepted = await accept(salvaged);
+                            if (accepted) return accepted;
+                            continue;
+                        }
+                    } catch (err) {
+                        if (!(err instanceof ElevateAPIError) || err.Classification.UnknownField == null) throw err;
+                        named = err;
+                    }
+                }
+                if (named == null) {
+                    if (!extras) throw failure;
+                    // The saved columns go last: on an object without a key they are part of every record's identity.
+                    const unsaved = selection.KeyColumns.length > 0 ? [] : selection.Optional.filter(s => !selection.Saved.includes(s));
+                    skipped = [...skipped, ...(unsaved.length > 0 ? unsaved : selection.Optional)];
+                    leaveOut = new Set([...skipped.map(s => s.toLowerCase()), ...leaveOut]);
+                    continue;
+                }
+                failure = named;
+            }
+
+            const rejected = failure.Classification.UnknownField as string;
+            if (repairs++ >= MAX_SELECTOR_REPAIRS) throw failure;
+            if (!selectors.some(s => s.toLowerCase() === rejected.toLowerCase())) {
+                // Dropping the name changes no byte of the envelope, so retrying can only replay an identical,
+                // already-failed request against a rate-limited door until the repair budget runs out.
+                throw this.RejectionOfUnsentColumn(failure, selectors, obj);
+            }
+            this.RememberRejected(key, rejected);
+            this.DropFromChunkPlan(key, rejected);
+            this.WarnOnce(
+                `rejected-field:${key}:${rejected}`,
+                `[elevate] The door rejected column "${rejected}" on "${obj.Name}" and Elevate's \`fields\` ` +
+                'allow-list is ALL-OR-NOTHING, so the whole query failed. Dropping that column for this ' +
+                'connection and retrying. If it is a DECLARED column, the metadata wire selector is wrong.',
+            );
+            warnings.push({
+                Code: 'FIELD_REJECTED',
+                Message: `Elevate rejected column "${rejected}" on "${obj.Name}"; it was dropped from the read selector.`,
+                Data: { objectName: obj.Name, field: rejected },
+            });
         }
-        throw new Error(`[elevate] Field-selector repair for "${obj.Name}" did not converge.`);
+    }
+
+    /**
+     * The error for a rejection that names a column the failing request did NOT ask for. No repair can act on it,
+     * and the column must not be remembered as rejected, so the classification names no field. It says which
+     * request was sent, because the fault is in the routing rather than in the columns.
+     */
+    private RejectionOfUnsentColumn(failure: ElevateAPIError, sent: string[], obj: MJIntegrationObjectEntity): ElevateAPIError {
+        const rejected = failure.Classification.UnknownField;
+        return new ElevateAPIError(
+            `${failure.message} — but "${rejected}" was NOT in this request's \`fields\` allow-list ` +
+            `(sent: ${sent.slice(0, 12).join(', ')}${sent.length > 12 ? ', …' : ''}), so the ` +
+            'all-or-nothing repair cannot act on it. The rejection does not describe the request ' +
+            `that was sent for "${obj.Name}" — check the door/resource routing, not the selector.`,
+            failure.Status,
+            failure.Headers,
+            { ...failure.Classification, Reason: 'rejection-of-unsent-column', UnknownField: null },
+        );
+    }
+
+    /** Whether the door blames the request's columns: it named one, or failed with the 500 it gives for one it cannot serve. */
+    private IsColumnFailure(err: unknown): err is ElevateAPIError {
+        if (!(err instanceof ElevateAPIError) || err.Classification.Reason === 'unknown-resource') return false;
+        if (err.Classification.UnknownField != null) return ![401, 403, 429, 503].includes(err.Status);
+        return err.Status === 500 && err.Classification.Reason !== 'rejection-of-unsent-column';
+    }
+
+    /** Whether a failure says that nothing can be read right now: no answer, no access, a throttle or a gateway error. */
+    private IsOutage(err: unknown): boolean {
+        return !(err instanceof ElevateAPIError) || [401, 403, 429].includes(err.Status) || err.Status > 500;
+    }
+
+    /** Rebuilds a remembered chunk plan without a column the door just rejected, or forgets it when nothing is left. */
+    private DropFromChunkPlan(key: string, field: string): void {
+        const plan = this.chunkPlans.get(key);
+        if (!plan) return;
+        const reduced = plan
+            .map(chunk => chunk.filter(s => s.toLowerCase() !== field.toLowerCase()))
+            .filter(chunk => chunk.length > 0);
+        if (reduced.length > 0) this.chunkPlans.set(key, reduced);
+        else this.chunkPlans.delete(key);
     }
 
     /**
@@ -1170,8 +1340,12 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
      *     (row order across separate reports is not a contract), so salvage refuses, says why, and the
      *     original error propagates;
      *   • a chunk that still dies is split again, down to a single column; a column whose report dies
-     *     even alone is quarantined for this connection with a loud warning and the REST of the object
-     *     still lands — the whole object minus one column beats no object at all;
+     *     twice even alone is left out of THIS read with a loud warning and the REST of the object
+     *     still lands — the whole object minus one column beats no object at all. That needs a request that
+     *     succeeds AFTER it died, because in an outage every column dies alone. An unnamed 500 proves nothing
+     *     about the next read, so the column stays in the remembered chunks and is asked for again. The
+     *     watermark is the exception: it is never left out, the read fails instead;
+     *   • a chunk the door refuses by NAMING a column throws, and {@link RunReportQuery} repairs it;
      *   • the proven chunking is remembered per connection+object, so the next fetch goes straight to
      *     the working chunks instead of dying on the full request first.
      *
@@ -1186,11 +1360,12 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         route: ElevateReadRoute,
         filters: Record<string, unknown> | null,
         warnings: FetchWarning[],
-        selectors: string[],
+        selection: ElevateSelection,
         rememberedPlan?: string[][],
     ): Promise<Record<string, unknown>[] | null> {
         const key = this.CacheKey(companyIntegration, obj.Name);
-        const pkCols = this.ReadColumnsFor(this.GetCachedFields(obj.ID).filter(f => f.IsPrimaryKey));
+        const selectors = selection.Selectors;
+        const pkCols = selection.KeyColumns;
         const pkSelectors = pkCols.map(c => c.WireSelector).filter(s => selectors.includes(s));
         if (pkCols.length === 0 || pkSelectors.length !== pkCols.length) {
             this.WarnOnce(
@@ -1208,9 +1383,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             return null;
         }
 
-        const quarantined = this.volumeQuarantined.get(key) ?? new Set<string>();
-        this.volumeQuarantined.set(key, quarantined);
-        const rest = selectors.filter(s => !pkSelectors.includes(s) && !quarantined.has(s));
+        const rest = selectors.filter(s => !pkSelectors.includes(s));
         if (rest.length === 0) return null;
         if (rest.length < 2 && !rememberedPlan) return null;
 
@@ -1241,7 +1414,8 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
                 );
             }
             requestsSpent++;
-            const body = this.BuildEnvelope(companyIntegration, route.Resource, [...pkSelectors, ...cols], filters);
+            const sent = [...pkSelectors, ...cols];
+            const body = this.BuildEnvelope(companyIntegration, route.Resource, sent, filters);
             try {
                 const response = await this.MakeHTTPRequest(auth, url, 'POST', headers, body);
                 const rows = this.NormalizeResponse(response.Body, route.DataKey);
@@ -1251,7 +1425,9 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
                 return rows;
             } catch (err) {
                 if (!(err instanceof ElevateAPIError)) throw err;
-                if (err.Classification.Reason !== 'http-500' || err.Classification.UnknownField != null) throw err;
+                const named = err.Classification.UnknownField;
+                if (named != null && !sent.some(s => s.toLowerCase() === named.toLowerCase())) throw this.RejectionOfUnsentColumn(err, sent, obj);
+                if (err.Classification.Reason !== 'http-500' || named != null) throw err;
                 // DIAG failure twin: a chunk that dies must be as visible as one that answers.
                 console.warn(`[elevate][chunk] "${obj.Name}" resource=${route.Resource} chunk=${cols.length}+${pkSelectors.length}pk -> ${this.SafeMessage(err)}`);
                 return null;
@@ -1260,32 +1436,53 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
 
         const fetched: Array<{ cols: string[]; rows: Record<string, unknown>[] }> = [];
         const pending: string[][] = [...seedChunks];
+        const retried = new Set<string>();
+        const died: string[] = [];
+        let answeredSince = false;
         while (pending.length > 0) {
+            // Every column died alone and no request answered: the door is down, so a second try tells nothing.
+            if (fetched.length === 0 && pending.every(chunk => chunk.length === 1 && retried.has(chunk[0]))) return null;
             const cols = pending.shift() as string[];
             const rows = await fetchChunk(cols);
             if (rows != null) {
                 fetched.push({ cols, rows });
+                answeredSince = true;
+                continue;
+            }
+            if (cols.length === 1 && !retried.has(cols[0])) {
+                retried.add(cols[0]);
+                pending.push(cols); // once more, after the other chunks
                 continue;
             }
             if (cols.length === 1) {
-                quarantined.add(cols[0]);
-                this.WarnOnce(
-                    `chunk-quarantine:${key}:${cols[0]}`,
-                    `[elevate] Column "${cols[0]}" on "${obj.Name}" makes the door's report die even when ` +
-                    'requested alone (unexplained 500), so it is quarantined for this connection. The rest ' +
-                    'of the object still syncs without it.',
-                );
-                warnings.push({
-                    Code: 'FIELD_UNFETCHABLE_AT_VOLUME',
-                    Message: `Column "${cols[0]}" on "${obj.Name}" makes the door's report die even when requested alone; it was quarantined for this connection and the object synced without it.`,
-                    Data: { objectName: obj.Name, field: cols[0] },
-                });
+                if (selection.Required.includes(cols[0])) {
+                    throw new Error(
+                        `[elevate] Column "${cols[0]}" on "${obj.Name}" makes the door's report die even when requested ` +
+                        'alone, and it is the watermark, so reading on without it would stop incremental sync silently.',
+                    );
+                }
+                died.push(cols[0]);
+                answeredSince = false;
                 continue;
             }
             const mid = Math.ceil(cols.length / 2);
             pending.unshift(cols.slice(0, mid), cols.slice(mid));
         }
         if (fetched.length === 0) return null;
+        // The key alone is the cheapest request that shows whether the door still answers.
+        if (died.length > 0 && !answeredSince && await fetchChunk([]) == null) return null;
+        for (const col of died) {
+            this.WarnOnce(
+                `chunk-left-out:${key}:${col}`,
+                `[elevate] Column "${col}" on "${obj.Name}" makes the door's report die even when ` +
+                'requested alone (unexplained 500), so this read goes on without it. The next read asks for it again.',
+            );
+            warnings.push({
+                Code: 'FIELD_UNFETCHABLE_AT_VOLUME',
+                Message: `Column "${col}" on "${obj.Name}" makes the door's report die even when requested alone; the object was read without it this time.`,
+                Data: { objectName: obj.Name, field: col },
+            });
+        }
 
         // Join chunk rows by PK tuple. The first chunk seeds; later chunks merge field-by-field. A row
         // whose PK cannot be read joins nothing: kept from the seed chunk (it is still a real record),
@@ -1308,8 +1505,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
                     continue;
                 }
                 const existing = joined.get(rowKey);
-                if (existing) Object.assign(existing, row);
-                else joined.set(rowKey, row);
+                joined.set(rowKey, existing ? this.MergeRows(existing, row) : row);
             }
         });
         const perChunkRows = fetched.map(f => f.rows.length);
@@ -1321,7 +1517,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             });
         }
 
-        this.chunkPlans.set(key, fetched.map(f => f.cols));
+        this.chunkPlans.set(key, [...fetched.map(f => f.cols), ...died.map(col => [col])]);
         warnings.push({
             Code: 'CHUNKED_FETCH_ENGAGED',
             Message: `"${obj.Name}" could not be fetched in one report (unexplained 500) and was fetched in ${fetched.length} field chunks joined on [${pkSelectors.join(', ')}].`,
@@ -1329,6 +1525,28 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         });
         console.log(`[elevate][chunked] "${obj.Name}" resource=${route.Resource} chunks=${fetched.length} requests=${requestsSpent} -> rows=${joined.size + seedless.length}`);
         return [...joined.values(), ...seedless];
+    }
+
+    /**
+     * Two parts of the same row, joined into a new object. Chunks can each hold some of the columns of one nested
+     * object (`user.firstname` in one, `user.lastname` in the other), so nested objects are joined the same way.
+     * Lists and plain values are taken whole, the later part winning, except that an empty value never replaces
+     * one the other part carries.
+     */
+    private MergeRows(first: Record<string, unknown>, second: Record<string, unknown>): Record<string, unknown> {
+        const out = { ...first };
+        for (const [name, value] of Object.entries(second)) {
+            if (value == null && out[name] != null) continue;
+            const a = this.PlainObject(out[name]);
+            const b = this.PlainObject(value);
+            out[name] = a && b ? this.MergeRows(a, b) : value;
+        }
+        return out;
+    }
+
+    /** The value when it is a nested JSON object, not a list, a date or a plain value. */
+    private PlainObject(value: unknown): Record<string, unknown> | null {
+        return Object.prototype.toString.call(value) === '[object Object]' ? value as Record<string, unknown> : null;
     }
 
     /**
@@ -1347,7 +1565,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         warnings: FetchWarning[],
         ctx: FetchContext,
         depth: number,
-        requestable?: Set<string>,
+        requestable?: Map<string, string>,
     ): Promise<Record<string, unknown>[]> {
         const before = warnings.length;
         const filters = this.WindowWireFilter(windowField, window);
@@ -1359,7 +1577,11 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         const halves = this.SplitWindow(window);
         if (halves == null) return rows;   // one-day window: nothing left to split — the warning stands.
 
-        warnings.length = before;          // the parent window is superseded by its halves.
+        // The halves supersede what the parent says about completeness and about columns it could not fetch: they
+        // report both again. A rejected column is remembered, so they never report that one.
+        const superseded = ['INCOMPLETE_READ', 'FIELD_UNFETCHABLE_AT_VOLUME'];
+        const kept = warnings.splice(before).filter(w => !superseded.includes(w.Code));
+        for (const warning of kept) warnings.push(warning);
         const out: Record<string, unknown>[] = [];
         for (const half of halves) {
             const halfRows = await this.RunWindow(
@@ -1413,6 +1635,58 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
+     * Elevate's door RETURNS more than it ACCEPTS: every row embeds related-resource aggregates
+     * (products_labels_* …), so names proven by row data are real columns — but naming one in the
+     * `fields` allow-list draws HTTP 500 "Field … doesn't exist" and the whole query dies. Only
+     * three surfaces are proven REQUESTABLE: declared metadata, the site's own catalog page, and
+     * names VerifyLearnedFields has probed (handled inside SelectionFor). Everything else still
+     * arrives embedded in the response, so excluding it from the request loses no data —
+     * ToElevateRecord keeps the whole raw row.
+     *
+     * Returns each lower-cased name with the exact spelling to send, which for a catalog name is the page's.
+     */
+    private async RequestableSelectorsFor(
+        companyIntegration: MJCompanyIntegrationEntity,
+        contextUser: UserInfo,
+        route: ElevateReadRoute,
+        iofs: MJIntegrationObjectFieldEntity[],
+    ): Promise<Map<string, string>> {
+        const requestable = new Map<string, string>();
+        const page = await this.LoadCatalogPage(companyIntegration, contextUser);
+        const resource = page?.find(r => r.Name.toLowerCase() === route.Resource.toLowerCase());
+        for (const f of resource?.Fields ?? []) requestable.set(f.Name.toLowerCase(), f.Name);
+        for (const col of this.ReadColumnsFor(iofs.filter(i => i.MetadataSource !== 'Discovered'))) {
+            requestable.set(col.WireSelector.toLowerCase(), col.WireSelector);
+            requestable.set(col.Name.toLowerCase(), col.WireSelector);
+        }
+        // The metadata's read exclusions (write-only columns such as registration_id) outrank the page.
+        for (const name of this.ExcludedReadNames(iofs)) requestable.delete(name);
+        return requestable;
+    }
+
+    /**
+     * Lower-cased names a read must never ask for: the write-only and explicitly excluded columns, under
+     * BOTH their metadata name and their wire alias. A name that a declared READABLE column also uses is
+     * readable; one that only a Discovered column uses is not, because discovery may have picked it up
+     * from the alias itself.
+     */
+    private ExcludedReadNames(iofs: MJIntegrationObjectFieldEntity[]): Set<string> {
+        const readable = this.ReadColumnsFor(iofs.filter(f => f.MetadataSource !== 'Discovered'));
+        const names = new Set<string>();
+        for (const f of iofs) {
+            if (this.ReadColumnsFor([f]).length > 0) continue;
+            names.add(f.Name.toLowerCase());
+            const wire = this.FirstString(this.ParseJSONObject(f.Configuration), ['wireSelector']);
+            if (wire) names.add(wire.toLowerCase());
+        }
+        for (const col of readable) {
+            names.delete(col.Name.toLowerCase());
+            names.delete(col.WireSelector.toLowerCase());
+        }
+        return names;
+    }
+
+    /**
      * The `fields` allow-list for one DATA read: the DECLARED read-surface wire selectors UNIONED with the
      * per-tenant column names this connection's door has PROVEN it accepts (see {@link VerifyLearnedFields}),
      * minus anything the door has already rejected. A build-time-only list would truncate every record to
@@ -1425,63 +1699,205 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
      * once, and it zeroes the object outright if the door's message does not NAME the offender (the
      * repair below can only act on a named column). Unproven names are therefore proven OUT OF BAND
      * first; a rejection there costs one probe and never a row.
-     * `FetchContext.RequestedSourceFields`, when the engine supplies it, narrows the union to the columns
-     * actually mapped.
+     *
+     * `FetchContext.RequestedSourceFields`, when the engine supplies it, only ever ADDS to the union; it
+     * never narrows it. Dropping unmapped columns would lose the key, the watermark and everything that
+     * flows into CustomOverflow. A requested name that is neither a declared column nor verified is added
+     * only when it is REQUESTABLE (this site's catalog page lists it), in the page's own spelling. Any
+     * other name stays out: it is either embedded in the row anyway or unknown to the door, and one
+     * unknown name fails the whole query.
+     *
+     * A column schema sync saved as Discovered came from the catalog page or from response labels, so being saved
+     * does not prove the door serves it. Unless it is the key or the watermark, it stays optional like a mapped
+     * name: it is asked for, but an unexplained failure may leave it out ({@link RunReportQuery}).
+     *
+     * `leaveOut` holds the lower-cased optional selectors this read has to do without.
+     *
+     * THROWS when the resulting list is not safe to read with, which a rejection can cause at any point:
+     *   • a readable key column or the watermark is missing. Reading on would change every ExternalID to a
+     *     hash of whatever is left, or stop incremental sync. (A write-only key such as `registration_id`
+     *     was never readable; those objects keep their documented content-hash identity.) The declared
+     *     watermark must be there even when no active, readable field carries it.
+     *   • none of the object's own columns is left. Added names cannot stand in for them, because the
+     *     identity of a keyless record is a hash of its own columns.
      */
-    /**
-     * Elevate's door RETURNS more than it ACCEPTS: every row embeds related-resource aggregates
-     * (products_labels_* …), so names proven by row data are real columns — but naming one in the
-     * `fields` allow-list draws HTTP 500 "Field … doesn't exist" and the whole query dies. Only
-     * three surfaces are proven REQUESTABLE: declared metadata, the site's own catalog page, and
-     * names VerifyLearnedFields has probed (handled inside SelectorsFor). Everything else still
-     * arrives embedded in the response, so excluding it from the request loses no data —
-     * ToElevateRecord keeps the whole raw row.
-     */
-    private async RequestableSelectorsFor(
-        companyIntegration: MJCompanyIntegrationEntity,
-        contextUser: UserInfo,
-        route: ElevateReadRoute,
-        iofs: MJIntegrationObjectFieldEntity[],
-    ): Promise<Set<string>> {
-        const requestable = new Set<string>();
-        for (const col of this.ReadColumnsFor(iofs.filter(i => i.MetadataSource !== 'Discovered'))) {
-            requestable.add(col.WireSelector.toLowerCase());
-            requestable.add(col.Name.toLowerCase());
-        }
-        const page = await this.LoadCatalogPage(companyIntegration, contextUser);
-        const resource = page?.find(r => r.Name.toLowerCase() === route.Resource.toLowerCase());
-        for (const f of resource?.Fields ?? []) requestable.add(f.Name.toLowerCase());
-        return requestable;
-    }
-
-    private SelectorsFor(
+    private SelectionFor(
         companyIntegration: MJCompanyIntegrationEntity,
         obj: MJIntegrationObjectEntity,
         columns: ElevateReadColumn[],
-        ctx?: FetchContext,
-        requestable?: Set<string>,
-    ): string[] {
+        ctx: FetchContext | undefined,
+        requestable: Map<string, string> | undefined,
+        leaveOut: ReadonlySet<string>,
+    ): ElevateSelection {
         const key = this.CacheKey(companyIntegration, obj.Name);
-        const rejected = this.rejectedFieldNames.get(key) ?? new Set<string>();
-        const wanted = ctx?.RequestedSourceFields && ctx.RequestedSourceFields.length > 0
-            ? new Set(ctx.RequestedSourceFields.map(f => f.toLowerCase()))
-            : null;
+        const verified = this.verifiedFieldNames.get(key) ?? new Map<string, string>();
+        const excluded = this.excludedFieldNames.get(key) ?? new Set<string>();
+        const barred = (name: string): boolean => this.IsRejected(key, name) || this.IsSuspect(key, name) || excluded.has(name.toLowerCase());
+        const watermark = this.WatermarkColumnFor(obj, columns);
 
-        const out = new Set<string>();
+        // `claimed` includes columns skipped below, so an added name cannot bring back one that was left out.
+        const claimed = new Set<string>();
+        const own = new Map<string, { Selector: string; Optional: boolean }>();
         for (const col of columns) {
-            if (rejected.has(col.WireSelector)) continue;
-            if (wanted && !wanted.has(col.Name.toLowerCase()) && !wanted.has(col.WireSelector.toLowerCase())) continue;
-            if (requestable && !requestable.has(col.WireSelector.toLowerCase()) && !requestable.has(col.Name.toLowerCase())) continue;
-            out.add(col.WireSelector);
+            const wire = col.WireSelector.toLowerCase();
+            const names = [wire, col.Name.toLowerCase()];
+            for (const name of names) claimed.add(name);
+            if (barred(col.WireSelector)) continue;
+            if (requestable && !names.some(name => requestable.has(name) || verified.has(name))) continue;
+            const optional = col.Discovered && !col.IsKey && col !== watermark;
+            if (!optional || !own.has(wire)) own.set(wire, { Selector: col.WireSelector, Optional: optional });
         }
-        const declaredSelectors = new Set(columns.map(c => c.WireSelector));
-        const declaredNames = new Set(columns.map(c => c.Name.toLowerCase()));
-        for (const name of this.SortedNames(this.verifiedFieldNames.get(key))) {
-            if (rejected.has(name) || declaredSelectors.has(name) || declaredNames.has(name.toLowerCase())) continue;
-            if (wanted && !wanted.has(name.toLowerCase())) continue;
-            out.add(name);
+
+        const added: string[] = [];
+        const unproven: string[] = [];
+        const add = (name: string): boolean => {
+            if (claimed.has(name.toLowerCase()) || barred(name) || leaveOut.has(name.toLowerCase())) return false;
+            claimed.add(name.toLowerCase());
+            added.push(name);
+            return true;
+        };
+        for (const name of this.SortedNames(new Set(verified.values()))) add(name);
+        for (const requested of ctx?.RequestedSourceFields ?? []) {
+            const spelling = requestable?.get(requested.trim().toLowerCase());
+            if (spelling != null && add(spelling)) unproven.push(spelling);
         }
-        return [...out];
+
+        // An object made of nothing but Discovered columns has no other columns to fall back on.
+        const canDropSaved = [...own.values()].some(c => !c.Optional);
+        const asked = [...own.values()].filter(c => !(c.Optional && canDropSaved && leaveOut.has(c.Selector.toLowerCase())));
+        const saved = asked.filter(c => c.Optional).map(c => c.Selector);
+        const kept = asked.map(c => c.Selector);
+
+        const keyColumns = columns.filter(c => c.IsKey);
+        const required = keyColumns.map(c => c.WireSelector);
+        if (watermark) required.push(watermark.WireSelector);
+        else if (obj.SupportsIncrementalSync && obj.IncrementalWatermarkField) required.push(obj.IncrementalWatermarkField);
+        this.AssertReadable(obj, key, columns, kept, required, requestable, ctx);
+        return {
+            Selectors: [...kept, ...added],
+            Required: [...new Set(required)],
+            KeyColumns: keyColumns,
+            Optional: [...added, ...(canDropSaved ? saved : [])],
+            Saved: canDropSaved ? saved : [],
+            // An object with a readable key finds a bad saved column by itself, when it is read in chunks.
+            Unproven: [...unproven, ...(keyColumns.length > 0 ? [] : saved.filter(name => !verified.has(name.toLowerCase())))],
+        };
+    }
+
+    /** {@link SelectionFor}, also without the sets of optional columns this object could not be read with before. */
+    private CurrentSelection(
+        companyIntegration: MJCompanyIntegrationEntity,
+        obj: MJIntegrationObjectEntity,
+        columns: ElevateReadColumn[],
+        ctx: FetchContext | undefined,
+        requestable: Map<string, string> | undefined,
+        leaveOut: ReadonlySet<string>,
+    ): ElevateSelection {
+        const selection = this.SelectionFor(companyIntegration, obj, columns, ctx, requestable, leaveOut);
+        const optional = new Set(selection.Optional.map(s => s.toLowerCase()));
+        const skipped = this.skippedOptional.get(this.CacheKey(companyIntegration, obj.Name)) ?? [];
+        const failing = skipped.filter(set => [...set].every(name => optional.has(name)));
+        if (failing.length === 0) return selection;
+        return this.SelectionFor(companyIntegration, obj, columns, ctx, requestable, new Set([...leaveOut, ...failing.flatMap(set => [...set])]));
+    }
+
+    /**
+     * Refuses a read that had to leave out saved columns of an object without a key when two of its records then
+     * get the same ExternalID. Those columns are part of the identity hash, so the two may be different records
+     * that only a left-out column tells apart, and the engine would write one over the other.
+     */
+    private AssertDistinctIdentities(
+        companyIntegration: MJCompanyIntegrationEntity,
+        obj: MJIntegrationObjectEntity,
+        columns: ElevateReadColumn[],
+        ctx: FetchContext,
+        requestable: Map<string, string>,
+        records: ExternalRecord[],
+    ): void {
+        if (columns.some(c => c.IsKey) || new Set(records.map(r => r.ExternalID)).size === records.length) return;
+        const key = this.CacheKey(companyIntegration, obj.Name);
+        const sent = new Set(this.CurrentSelection(companyIntegration, obj, columns, ctx, requestable, new Set()).Selectors.map(s => s.toLowerCase()));
+        const leftOut = columns.filter(c => c.Discovered).map(c => c.WireSelector).filter(wire => {
+            const name = wire.toLowerCase();
+            return !sent.has(name) && (requestable.has(name) || this.verifiedFieldNames.get(key)?.has(name));
+        });
+        if (leftOut.length === 0) return;
+        this.skippedOptional.delete(key); // the next read tries the full report again
+        throw new Error(
+            `[elevate] Refusing to read "${obj.Name}": the door only answered without column(s) ${leftOut.join(', ')}, and without them ` +
+            'two or more records have the same identity, because this object has no key. Reading on could write one record over another. ' +
+            'Map fewer added columns on this object, or declare a key for it.',
+        );
+    }
+
+    /**
+     * The column that carries the object's declared watermark, matched by name or wire selector. Null when the
+     * object is not incremental, or when no readable field carries it, which {@link AssertReadable} refuses.
+     */
+    private WatermarkColumnFor(obj: MJIntegrationObjectEntity, columns: ElevateReadColumn[]): ElevateReadColumn | null {
+        const name = obj.SupportsIncrementalSync ? (obj.IncrementalWatermarkField ?? '').toLowerCase() : '';
+        if (name === '') return null;
+        return columns.find(c => c.Name.toLowerCase() === name) ?? columns.find(c => c.WireSelector.toLowerCase() === name) ?? null;
+    }
+
+    /**
+     * The columns with every Discovered one asked for in this site's own spelling: the catalog page's, else the
+     * one a probe proved. A saved name can differ from it in case, and the row then carries the site's spelling.
+     */
+    private WithSiteSpelling(
+        companyIntegration: MJCompanyIntegrationEntity,
+        obj: MJIntegrationObjectEntity,
+        columns: ElevateReadColumn[],
+        requestable: Map<string, string>,
+    ): ElevateReadColumn[] {
+        const verified = this.verifiedFieldNames.get(this.CacheKey(companyIntegration, obj.Name));
+        return columns.map(col => {
+            if (!col.Discovered) return col;
+            const wire = col.WireSelector.toLowerCase();
+            const spelling = requestable.get(wire) ?? verified?.get(wire);
+            if (spelling == null || spelling === col.WireSelector) return col;
+            return { ...col, WireSelector: spelling, ResponsePath: spelling.split('.') };
+        });
+    }
+
+    /** The two refusals {@link SelectionFor} documents. `own` is what is left of the object's own columns. */
+    private AssertReadable(
+        obj: MJIntegrationObjectEntity,
+        key: string,
+        columns: ElevateReadColumn[],
+        own: string[],
+        required: string[],
+        requestable: Map<string, string> | undefined,
+        ctx: FetchContext | undefined,
+    ): void {
+        const rejected = this.rejectedFieldNames.get(key) ?? new Set<string>();
+        // Say WHICH input was empty: "no fields reached the connector" (columns=0 — a cold or empty field
+        // read) and "fields filtered out" (columns>0) are different bugs with the same message otherwise.
+        const diag = `[diag: object=${obj.ID} columns=${columns.length} requestable=${requestable ? requestable.size : 'none'} ` +
+            `rejected=${rejected.size} requestedSourceFields=${ctx?.RequestedSourceFields?.length ?? 0}]`;
+        if (own.length === 0) {
+            throw new Error(
+                `[elevate] No read-surface columns are ${columns.length === 0 ? 'declared' : 'left to request'} for "${obj.Name}", so no \`fields\` allow-list ` +
+                'can be built. Elevate returns ONLY the columns a request names, so a fieldless query is useless. ' + diag,
+            );
+        }
+        const sent = new Set(own.map(s => s.toLowerCase()));
+        const missing = required.filter(s => !sent.has(s.toLowerCase()));
+        if (missing.length > 0) {
+            const known = new Set(columns.map(c => c.WireSelector.toLowerCase()));
+            const reason = (name: string): string => {
+                if (rejected.has(name)) return 'was rejected by the door';
+                if (this.IsSuspect(key, name)) return 'makes the door fail';
+                if (this.excludedFieldNames.get(key)?.has(name)) return 'is write-only or excluded from reads';
+                return known.has(name) ? 'is not listed by this site\'s /api/reports page' : 'is not an active field of this object';
+            };
+            const why = missing.map(s => `"${s}" ${reason(s.toLowerCase())}`);
+            throw new Error(
+                `[elevate] Refusing to read "${obj.Name}": key or watermark column ${why.join(', ')}. Reading without it ` +
+                'would silently change record identity or stop incremental sync. Correct the field in the ' +
+                `integration metadata (its wire selector, or which field is the key). ${diag}`,
+            );
+        }
     }
 
     /**
@@ -1494,7 +1910,8 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
      *   • a rejection costs exactly this probe (never a row), the offending name is remembered as
      *     rejected for the connection and is never asked for again;
      *   • a probe that fails for ANY OTHER reason leaves the names UNVERIFIED rather than rejected —
-     *     absence of proof is not proof of absence, and the next sync re-attempts them.
+     *     absence of proof is not proof of absence, and the next sync re-attempts them. An outage, a
+     *     throttle or a refused credential is thrown, because the data read would only meet it again.
      *
      * Zero-cost when there is nothing new to prove (the overwhelmingly common case): with no unproven
      * name the method makes no request at all. The probe is scoped by the SAME filter the imminent read
@@ -1524,6 +1941,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
                 this.MarkVerified(key, candidates);
                 return;
             } catch (err) {
+                if (this.IsOutage(err)) throw err;
                 const named = err instanceof ElevateAPIError ? err.Classification.UnknownField : null;
                 if (named == null || !candidates.some(c => c.toLowerCase() === named.toLowerCase())) {
                     // The door refused the batch WITHOUT naming a field — the live case is a bare
@@ -1542,16 +1960,22 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
                     // instead of surrendering the whole set, and every column the door does accept
                     // gets verified. Only reached when the vendor declines to name the field: when
                     // it names one, the cheaper targeted repair below still runs first.
-                    if (candidates.length > 1) {
+                    let reason: unknown = err;
+                    if (candidates.length > 1 && named == null && this.IsColumnFailure(err)) {
                         const mid = Math.ceil(candidates.length / 2);
-                        await this.VerifyFieldSubset(auth, companyIntegration, obj, route, filters, key, candidates.slice(0, mid), warnings);
-                        await this.VerifyFieldSubset(auth, companyIntegration, obj, route, filters, key, candidates.slice(mid), warnings);
-                        return;
+                        try {
+                            await this.VerifyFieldSubset(auth, companyIntegration, obj, route, filters, key, candidates.slice(0, mid), warnings);
+                            await this.VerifyFieldSubset(auth, companyIntegration, obj, route, filters, key, candidates.slice(mid), warnings);
+                            return;
+                        } catch (probeErr) {
+                            if (this.IsOutage(probeErr)) throw probeErr;
+                            reason = probeErr;
+                        }
                     }
                     this.WarnOnce(
                         `verify-failed:${key}`,
                         `[elevate] Could not prove runtime-discovered column(s) ${candidates.join(', ')} on ` +
-                        `"${obj.Name}" (${this.SafeMessage(err)}). They stay UNVERIFIED — not rejected — and are ` +
+                        `"${obj.Name}" (${this.SafeMessage(reason)}). They stay UNVERIFIED — not rejected — and are ` +
                         'left OUT of the read selector for now, so the object still syncs on its declared ' +
                         'columns. The next sync re-attempts them.',
                     );
@@ -1578,15 +2002,18 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
     private PendingLearnedFields(key: string, columns: ElevateReadColumn[]): string[] {
         const learned = this.discoveredFieldNames.get(key);
         if (!learned || learned.size === 0) return [];
-        const rejected = this.rejectedFieldNames.get(key) ?? new Set<string>();
-        const verified = this.verifiedFieldNames.get(key) ?? new Set<string>();
-        const declaredSelectors = new Set(columns.map(c => c.WireSelector));
-        const declaredNames = new Set(columns.map(c => c.Name.toLowerCase()));
-        return this.SortedNames(learned).filter(name =>
-            !rejected.has(name)
-            && !verified.has(name)
-            && !declaredSelectors.has(name)
-            && !declaredNames.has(name.toLowerCase()));
+        const skip = new Set([
+            ...columns.flatMap(c => [c.Name.toLowerCase(), c.WireSelector.toLowerCase()]),
+            ...(this.verifiedFieldNames.get(key)?.keys() ?? []),
+            ...(this.excludedFieldNames.get(key) ?? []),
+        ]);
+        const pending: string[] = [];
+        for (const name of this.SortedNames(learned)) {
+            if (skip.has(name.toLowerCase()) || this.IsRejected(key, name)) continue;
+            skip.add(name.toLowerCase());
+            pending.push(name);
+        }
+        return pending;
     }
 
     /**
@@ -1597,12 +2024,10 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
      * accept exactly these". Recursing through the outer method would re-derive the pending set on
      * every level and lose the half being tested.
      *
-     * Terminates two ways. A subset of ONE that still fails is the offender: it is remembered as
-     * rejected so it never poisons another batch on this connection — the same terminal state a
-     * NAMED rejection produces, reached by isolation instead of by the vendor telling us. Depth is
-     * also bounded, so a door failing for a reason that has nothing to do with field names (an
-     * outage mid-verification) costs a bounded number of requests and leaves everything unverified
-     * rather than rejecting good columns one at a time.
+     * A subset of ONE that still fails is only a SUSPECT, because in an outage every column fails alone.
+     * It counts as rejected once a read without it succeeds ({@link RunReportQuery}); if that fails too,
+     * the suspicion is dropped. Only an HTTP 500 can make a suspect: any other failure (no answer, 401,
+     * 403, 429, a gateway error) says nothing about the column and is thrown. Depth is also bounded.
      */
     private async VerifyFieldSubset(
         auth: ElevateAuthContext,
@@ -1625,13 +2050,15 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             this.MarkVerified(key, subset);
             return;
         } catch (err) {
-            const named = err instanceof ElevateAPIError ? err.Classification.UnknownField : null;
-            if (named != null && subset.some(c => c.toLowerCase() === named.toLowerCase())) {
+            if (!this.IsColumnFailure(err)) throw err;
+            const named = err.Classification.UnknownField;
+            if (named != null && !subset.some(c => c.toLowerCase() === named.toLowerCase())) throw this.RejectionOfUnsentColumn(err, subset, obj);
+            if (named != null) {
                 // The door named it — no need to keep halving.
                 this.RememberRejected(key, named);
                 warnings.push({
                     Code: 'FIELD_REJECTED',
-                    Message: `Elevate rejected runtime-discovered column "${named}" on "${obj.Name}"; it was dropped before any data read.`,
+                    Message: `Elevate rejected column "${named}" on "${obj.Name}"; it was left out of the read.`,
                     Data: { objectName: obj.Name, field: named, phase: 'verification' },
                 });
                 const rest = subset.filter(c => c.toLowerCase() !== named.toLowerCase());
@@ -1639,22 +2066,9 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
                 return;
             }
             if (subset.length === 1) {
-                // Isolated by bisection: this column, alone, is what the door refuses.
-                const offender = subset[0];
-                this.RememberRejected(key, offender);
-                this.WarnOnce(
-                    `rejected-field:${key}:${offender}`,
-                    `[elevate] The door refused runtime-discovered column "${offender}" on "${obj.Name}" when ` +
-                    'asked for it ALONE, so it is the one the batch was failing on. It was refused during ' +
-                    'OUT-OF-BAND verification — no data read ever carried it and no row was lost — and it will ' +
-                    'not be asked for again on this connection. The door names no field on these refusals, ' +
-                    'so it was identified by isolation.',
-                );
-                warnings.push({
-                    Code: 'FIELD_REJECTED',
-                    Message: `Elevate refused runtime-discovered column "${offender}" on "${obj.Name}" in isolation; it was dropped before any data read.`,
-                    Data: { objectName: obj.Name, field: offender, phase: 'verification-bisect' },
-                });
+                // Isolated by bisection: this column, alone, is what the door refuses, unless it refuses everything.
+                const suspects = this.suspectFields.get(key) ?? new Map<string, string>();
+                this.suspectFields.set(key, suspects.set(subset[0].toLowerCase(), subset[0]));
                 return;
             }
             if (depth >= MAX_SELECTOR_REPAIRS) {
@@ -1673,11 +2087,32 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         }
     }
 
+    /** Turns a suspect into a rejected column, once a read without it has succeeded. */
+    private RejectSuspect(key: string, obj: MJIntegrationObjectEntity, name: string, warnings: FetchWarning[]): void {
+        this.RememberRejected(key, name);
+        this.WarnOnce(
+            `rejected-field:${key}:${name}`,
+            `[elevate] The door failed when asked for column "${name}" on "${obj.Name}" ALONE and answered ` +
+            'without it, so it will not be asked for again on this connection. The door names no field on ' +
+            'these refusals, so it was identified by isolation.',
+        );
+        warnings.push({
+            Code: 'FIELD_REJECTED',
+            Message: `Elevate refused column "${name}" on "${obj.Name}" in isolation; it was left out of the read.`,
+            Data: { objectName: obj.Name, field: name, phase: 'verification-bisect' },
+        });
+    }
+
+    /** Whether a column failed alone during this fetch and nothing has shown yet whether it was at fault. */
+    private IsSuspect(key: string, field: string): boolean {
+        return this.suspectFields.get(key)?.has(field.toLowerCase()) ?? false;
+    }
+
     /** Records the learned names this connection's door answered a read for. */
     private MarkVerified(key: string, names: string[]): void {
-        const set = this.verifiedFieldNames.get(key) ?? new Set<string>();
-        for (const name of names) set.add(name);
-        this.verifiedFieldNames.set(key, set);
+        const verified = this.verifiedFieldNames.get(key) ?? new Map<string, string>();
+        for (const name of names) verified.set(name.toLowerCase(), name);
+        this.verifiedFieldNames.set(key, verified);
     }
 
     /**
@@ -1696,7 +2131,9 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         if (labels == null || typeof labels !== 'object' || Array.isArray(labels)) return;
         const known = this.discoveredFieldNames.get(key) ?? new Set<string>();
         const samples = this.discoveredSamples.get(key) ?? new Map<string, unknown>();
+        const excluded = this.excludedFieldNames.get(key);
         for (const name of Object.keys(labels as Record<string, unknown>)) {
+            if (excluded?.has(name.toLowerCase())) continue;
             known.add(name);
             if (!samples.has(name)) {
                 const observed = rows.find(r => r[name] != null);
@@ -1710,8 +2147,13 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
     /** Remembers a column this connection's door refused, so it is never requested for that object again. */
     private RememberRejected(key: string, field: string): void {
         const set = this.rejectedFieldNames.get(key) ?? new Set<string>();
-        set.add(field);
+        set.add(field.toLowerCase());
         this.rejectedFieldNames.set(key, set);
+    }
+
+    /** Case-insensitive: the door may spell a rejected name differently from the selector we sent. */
+    private IsRejected(key: string, field: string): boolean {
+        return this.rejectedFieldNames.get(key)?.has(field.toLowerCase()) ?? false;
     }
 
     /**
@@ -1824,11 +2266,12 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
     private WatermarkFilter(
         obj: MJIntegrationObjectEntity,
         ctx: FetchContext,
+        wireField: string | null,
     ): Record<string, unknown> | null {
-        if (!obj.SupportsIncrementalSync || !obj.IncrementalWatermarkField) return null;
+        if (!obj.SupportsIncrementalSync || !wireField) return null;
         if (ctx.WatermarkValue == null || ctx.WatermarkValue.length === 0) return null;
         const filters: Record<string, unknown> = {};
-        filters[obj.IncrementalWatermarkField] = { '>=': ctx.WatermarkValue };
+        filters[wireField] = { '>=': ctx.WatermarkValue };
         return filters;
     }
 
@@ -1840,12 +2283,11 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
     }
 
     /** Max-SEEN watermark across the batch (never "most recent row"), or null when the object has none. */
-    private MaxWatermark(obj: MJIntegrationObjectEntity, rows: Record<string, unknown>[]): string | null {
-        if (!obj.SupportsIncrementalSync || !obj.IncrementalWatermarkField) return null;
-        const field = obj.IncrementalWatermarkField;
+    private MaxWatermark(column: ElevateReadColumn | null, rows: Record<string, unknown>[]): string | null {
+        if (!column) return null;
         let max: string | null = null;
         for (const row of rows) {
-            const value = row[field];
+            const value = this.ReadPath(row, column.ResponsePath) ?? row[column.Name];
             if (value == null) continue;
             const asString = value instanceof Date ? value.toISOString() : String(value);
             if (asString.length === 0) continue;
@@ -1872,7 +2314,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         objectType: string,
         pkFieldNames: string[],
         columns: ElevateReadColumn[],
-        obj: MJIntegrationObjectEntity,
+        watermarkColumn: ElevateReadColumn | null,
     ): ExternalRecord {
         const allPkPresent = pkFieldNames.length > 0
             && pkFieldNames.every(name => raw[name] != null && serializeKeyValue(raw[name]).length > 0);
@@ -1887,12 +2329,47 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         }
 
         const record: ExternalRecord = { ExternalID: resolvedID, ObjectType: objectType, Fields: fields };
-        const watermark = obj.IncrementalWatermarkField ? raw[obj.IncrementalWatermarkField] : null;
+        const watermark = watermarkColumn ? raw[watermarkColumn.Name] ?? this.ReadPath(raw, watermarkColumn.ResponsePath) : null;
         if (watermark != null) {
             const when = new Date(String(watermark));
             if (!Number.isNaN(when.getTime())) record.ModifiedAt = when;
         }
         return record;
+    }
+
+    /**
+     * The row with every column also under its MJ name, for columns that arrive under another one (a wire
+     * selector, or this site's own spelling of a saved name). Keys and mappings are looked up by the MJ name.
+     */
+    private WithColumnNames(raw: Record<string, unknown>, columns: ElevateReadColumn[]): Record<string, unknown> {
+        const named: Record<string, unknown> = {};
+        for (const col of columns) {
+            const value = col.Name in raw ? undefined : this.ReadPath(raw, col.ResponsePath);
+            if (value !== undefined) named[col.Name] = value;
+        }
+        return Object.keys(named).length > 0 ? { ...raw, ...named } : raw;
+    }
+
+    /**
+     * The record with each mapped field also under the mapping's own spelling. The engine looks up a mapping's
+     * source field exactly, so a mapping to `user_tier` would miss the `User_Tier` this site returns and clear the
+     * destination. The value comes from the key that matches ignoring case, else from the nested place the
+     * catalog's selector points to. Matching keys with different values are left alone, because picking one would
+     * be a guess. Equal ones are not: a saved `user_tier` is itself a copy of the site's `User_Tier`.
+     */
+    private WithRequestedNames(record: ExternalRecord, requested: string[] | undefined, requestable: Map<string, string>): ExternalRecord {
+        const returned = Object.keys(record.Fields);
+        const named: Record<string, unknown> = {};
+        for (const name of (requested ?? []).map(n => n.trim())) {
+            if (name === '' || Object.hasOwn(record.Fields, name)) continue;
+            const matches = returned.filter(key => key.toLowerCase() === name.toLowerCase());
+            const selector = requestable.get(name.toLowerCase());
+            const values = matches.map(key => record.Fields[key]);
+            const value = values.length > 0 ? (values.every(v => Object.is(v, values[0])) ? values[0] : undefined)
+                : selector ? this.ReadPath(record.Fields, selector.split('.')) : undefined;
+            if (value !== undefined) named[name] = value;
+        }
+        return Object.keys(named).length > 0 ? { ...record, Fields: { ...record.Fields, ...named } } : record;
     }
 
     /** The stable projection a keyless record's identity hashes over: declared columns only, by MJ name. */
@@ -2026,7 +2503,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             Configuration: JSON.stringify({ resourceWireValue: resource.Name }),
         } as unknown as MJIntegrationObjectEntity;
         const columns: ElevateReadColumn[] = resource.Fields.map(f => ({
-            Name: f.Name, WireSelector: f.Name, ResponsePath: [f.Name],
+            Name: f.Name, WireSelector: f.Name, ResponsePath: [f.Name], IsKey: false, Discovered: false,
         }));
         return { Object: object, Columns: columns };
     }
@@ -2061,7 +2538,10 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
             const path = Array.isArray(cfg?.responsePath)
                 ? (cfg!.responsePath as unknown[]).filter((p): p is string => typeof p === 'string')
                 : wire.split('.');
-            out.push({ Name: f.Name, WireSelector: wire, ResponsePath: path.length > 0 ? path : [f.Name] });
+            out.push({
+                Name: f.Name, WireSelector: wire, ResponsePath: path.length > 0 ? path : [f.Name],
+                IsKey: f.IsPrimaryKey === true, Discovered: f.MetadataSource === 'Discovered',
+            });
         }
         return out;
     }
@@ -2138,6 +2618,7 @@ export class ElevateConnector extends BaseRESTIntegrationConnector {
         try {
             const obj = this.GetCachedObject(companyIntegration.IntegrationID, objectName);
             const iofs = this.GetCachedFields(obj.ID);
+            this.excludedFieldNames.set(key, this.ExcludedReadNames(iofs));
             const columns = this.ReadColumnsFor(iofs);
             if (columns.length === 0) {
                 this.WarnOnce(
