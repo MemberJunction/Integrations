@@ -124,6 +124,24 @@ interface HubSpotScanCursor {
     Watermark?: string;
 }
 
+/**
+ * Longest search request body to send. HubSpot documents HTTP 400 past 3,000 characters
+ * (https://developers.hubspot.com/docs/api-reference/search/guide); the difference is headroom.
+ */
+const MAX_SEARCH_BODY_CHARS = 2_900;
+
+/** Longest list URL to send. HubSpot documents no limit, but servers and proxies refuse long URLs from about here on. */
+const MAX_LIST_URL_CHARS = 2_000;
+
+/** HubSpot's limit of records per v3 CRM object batch read. */
+const OBJECTS_PER_BATCH_READ = 100;
+
+/** Properties asked for in one v3 CRM object batch read. */
+const PROPERTIES_PER_BATCH_READ = 100;
+
+/** Fields `FlattenHubSpotRecord` fills from the record envelope. They are not CRM properties. */
+const ENVELOPE_FIELDS = new Set(['hs_object_id', 'createdat', 'updatedat', 'archived']);
+
 /** HubSpot's limit of inputs per v4 association batch read. */
 const ASSOCIATION_PARENTS_PER_BATCH = 100;
 
@@ -1766,22 +1784,31 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     // ─── CRUD Operations ─────────────────────────────────────────────────
 
     /**
-     * Retrieves a single record by ExternalID (HubSpot object ID).
+     * Retrieves a single record by ExternalID (HubSpot object ID), with every saved property of the object.
+     *
+     * The engine compares the result field by field with what the last pull stored, before it pushes a change. A
+     * mapped custom property that is missing here would look like a change made in HubSpot. A push may run on an
+     * instance that has not pulled anything, so the names come from the saved fields. When they do not fit in the
+     * URL the rest is read by id, as in a pull. Returns null when the record no longer exists.
      */
     public override async GetRecord(ctx: GetRecordContext): Promise<ExternalRecord | null> {
         const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
         const contextUser = ctx.ContextUser as UserInfo;
         const auth = await this.Authenticate(companyIntegration, contextUser);
         const headers = this.BuildHeaders(auth);
-        const propertiesParam = this.BuildPropertiesParam(ctx.ObjectName);
-        const url = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}/${ctx.ExternalID}?${propertiesParam.replace(/^&/, '')}`;
+        const saved = this.GetSavedFieldNames(companyIntegration.IntegrationID, ctx.ObjectName);
+        const { URL: url, Deferred: deferred } = this.FitPropertiesInURL(ctx.ObjectName, saved, names =>
+            `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}/${ctx.ExternalID}?${this.PropertiesParam(names).replace(/^&/, '')}`);
 
         const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         if (response.Status === 404) return null;
         this.ValidateCRUDResponse(response, 'GetRecord', ctx.ObjectName);
 
-        const raw = response.Body as Record<string, unknown>;
-        return this.RawToExternalRecord(raw, ctx.ObjectName);
+        const { Results: [raw] } = await this.ReadDeferredProperties(auth, ctx.ObjectName, [response.Body as Record<string, unknown>], deferred, false);
+        if (!raw) return null; // deleted between the two requests
+        const record = this.RawToExternalRecord(raw, ctx.ObjectName);
+        this.AliasRequestedFields(record.Fields, saved);
+        return record;
     }
 
     /**
@@ -2794,15 +2821,12 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const headers = this.BuildHeaders(auth);
 
         const limit = Math.min(ctx.BatchSize ?? 100, 100); // HubSpot CRM list API max is 100
-        const propertiesParam = this.BuildPropertiesParam(ctx.ObjectName, ctx.RequestedSourceFields);
-        let url = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}?limit=${limit}${propertiesParam}`;
-        if (ctx.CurrentCursor) {
-            url += `&after=${encodeURIComponent(ctx.CurrentCursor)}`;
-        }
+        const { URL: url, Deferred: deferred } = this.PlanListRequest(ctx, `limit=${limit}`, ctx.CurrentCursor);
 
         const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
         this.AssertFetchSucceeded(response, ctx.ObjectName, !ctx.CurrentCursor);
-        const records = this.RequireResults(response, ctx.ObjectName).map(raw => this.ToSyncRecord(raw, ctx.ObjectName));
+        const page = await this.ReadDeferredProperties(auth, ctx.ObjectName, this.RequireResults(response, ctx.ObjectName), deferred, false);
+        const records = page.Results.map(raw => this.ToSyncRecord(raw, ctx.ObjectName, ctx.RequestedSourceFields));
 
         const nextCursor = this.NextAfter(response);
         const hasMore = nextCursor != null;
@@ -2819,13 +2843,165 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             HasMore: hasMore,
             NextCursor: nextCursor,
             NewWatermarkValue: newWatermark,
+            ...(page.Warnings.length > 0 ? { Warnings: page.Warnings } : {}),
         };
     }
 
-    /** Maps a raw CRM record to the flattened shape the sync engine stores. */
-    private ToSyncRecord(raw: Record<string, unknown>, objectName: string): ExternalRecord {
-        const flat = this.FlattenHubSpotRecord(raw);
+    /** Plans one CRM list request, see {@link FitPropertiesInURL}. */
+    private PlanListRequest(ctx: FetchContext, query: string, after: string | undefined): { URL: string; Deferred: string[] } {
+        return this.FitPropertiesInURL(ctx.ObjectName, ctx.RequestedSourceFields, names =>
+            `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}?${query}${this.PropertiesParam(names)}` +
+            (after ? `&after=${encodeURIComponent(after)}` : ''));
+    }
+
+    /**
+     * Puts an object's usual property list plus `requested` in the URL. When that would make the URL too long,
+     * it carries the essential properties only and the rest are `Deferred` to {@link ReadDeferredProperties}.
+     */
+    private FitPropertiesInURL(objectName: string, requested: string[] | undefined, urlFor: (names: string[]) => string): { URL: string; Deferred: string[] } {
+        const properties = this.BuildEffectiveProperties(objectName, requested);
+        const full = urlFor(properties);
+        if (full.length <= MAX_LIST_URL_CHARS) return { URL: full, Deferred: [] };
+        const essential = this.EssentialProperties(objectName);
+        return { URL: urlFor(essential), Deferred: properties.filter(p => !essential.includes(p)) };
+    }
+
+    /**
+     * Adds the properties that did not fit in the request that found these records, reading them by id
+     * through the v3 batch endpoint. Makes no request when nothing was deferred.
+     *
+     * The values the page already carried win over the batch's. The modified date therefore stays the one
+     * seen first, so an edit made between the two requests can only be read twice, never skipped.
+     *
+     * A live record HubSpot reports as not found was deleted since the page was read. It is left out, with
+     * a warning: half a record would overwrite the missing fields with nothing. A record missing for any
+     * other reason is an error, because leaving it out would lose it silently (#543). An archived record is
+     * always kept, because its id is all a delete needs.
+     */
+    private async ReadDeferredProperties(
+        auth: RESTAuthContext,
+        objectName: string,
+        page: Record<string, unknown>[],
+        deferred: string[],
+        archived: boolean
+    ): Promise<{ Results: Record<string, unknown>[]; Warnings: FetchWarning[] }> {
+        if (deferred.length === 0 || page.length === 0) return { Results: page, Warnings: [] };
+
+        const url = `${HUBSPOT_API_BASE}/crm/v3/objects/${objectName}/batch/read${archived ? '?archived=true' : ''}`;
+        const read = new Map<string, Record<string, unknown>>();
+        const gone = new Set<string>();
+        for (let p = 0; p < deferred.length; p += PROPERTIES_PER_BATCH_READ) {
+            const properties = deferred.slice(p, p + PROPERTIES_PER_BATCH_READ);
+            const ids = page.map(raw => String(raw['id'])).filter(id => !gone.has(id));
+            for (let i = 0; i < ids.length; i += OBJECTS_PER_BATCH_READ) {
+                const batch = ids.slice(i, i + OBJECTS_PER_BATCH_READ);
+                const response = await this.MakeHTTPRequest(auth, url, 'POST', this.BuildHeaders(auth), {
+                    inputs: batch.map(id => ({ id })), properties, propertiesWithHistory: [],
+                });
+                this.AssertFetchSucceeded(response, objectName, false);
+                const { Found: found, NotFound: notFound } = this.RequireCompleteBatchRead(response, batch, objectName);
+                for (const [id, values] of found) read.set(id, { ...read.get(id), ...values });
+                if (archived) continue;
+                const missing = batch.filter(id => !found.has(id));
+                this.AssertReportedNotFound(missing, notFound, objectName);
+                for (const id of missing) gone.add(id);
+            }
+        }
+
+        const results = page.filter(raw => !gone.has(String(raw['id']))).map(raw => ({
+            ...raw,
+            properties: { ...read.get(String(raw['id'])), ...(raw['properties'] as Record<string, unknown> | undefined) },
+        }));
+        const warnings: FetchWarning[] = gone.size === 0 ? [] : [{
+            Code: 'RECORDS_DELETED_DURING_READ',
+            Message: `${gone.size} ${objectName} record(s) were deleted in HubSpot while they were being read, so they are not part of this batch.`,
+            Data: { object: objectName, ids: [...gone] },
+        }];
+        return { Results: results, Warnings: warnings };
+    }
+
+    /**
+     * The properties a batch read returned per record id, and the ids it reports as not found. A 2xx alone does
+     * not mean the read worked, so this throws unless HubSpot says it is `COMPLETE`, every result has an id and
+     * properties, and the only errors are not-found reports about requested ids. Anything else could leave
+     * properties out, which the sync would then clear.
+     */
+    private RequireCompleteBatchRead(response: RESTResponse, requested: string[], objectName: string): { Found: Map<string, Record<string, unknown>>; NotFound: Set<string> } {
+        const refuse = (reason: string): Error => new Error(
+            `[HubSpot] The batch read of ${objectName} (HTTP ${response.Status}) ${reason}; stopping so that no property is lost`
+        );
+        const results: unknown[] = this.RequireResults(response, objectName);
+        const { status, errors: reported, numErrors } = response.Body as { status?: unknown; errors?: unknown; numErrors?: unknown };
+        if (status !== 'COMPLETE') throw refuse(`has status ${JSON.stringify(status) ?? 'none'} instead of "COMPLETE"`);
+        if (reported != null && !Array.isArray(reported)) throw refuse(`reported errors in an unknown form: ${JSON.stringify(reported).slice(0, 300)}`);
+
+        const errors: unknown[] = reported ?? [];
+        const notFound = new Set<string>();
+        for (const error of errors) {
+            const ids = this.NotFoundIds(error);
+            if (!ids || !ids.every(id => requested.includes(id))) throw refuse(`reported an error: ${JSON.stringify(error).slice(0, 300)}`);
+            for (const id of ids) notFound.add(id);
+        }
+        // HubSpot does not document whether numErrors counts the error entries or the ids inside them.
+        if (numErrors != null && !(Number(numErrors) <= Math.max(errors.length, notFound.size))) {
+            throw refuse(`reported ${JSON.stringify(numErrors)} error(s) but described only ${errors.length}`);
+        }
+
+        const found = new Map<string, Record<string, unknown>>();
+        for (const result of results) {
+            const { id, properties } = this.IsPlainObject(result) ? result : {};
+            const key = typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '';
+            if (key === '' || !this.IsPlainObject(properties)) throw refuse(`returned a result without an id or properties: ${JSON.stringify(result)?.slice(0, 300)}`);
+            if (notFound.has(key)) throw refuse(`returned record ${key} and also reported it as not found`);
+            found.set(key, properties);
+        }
+        return { Found: found, NotFound: notFound };
+    }
+
+    /** The ids an `OBJECT_NOT_FOUND` batch error names, or null when the error is anything else or names none. */
+    private NotFoundIds(error: unknown): string[] | null {
+        if (!this.IsPlainObject(error) || error['category'] !== 'OBJECT_NOT_FOUND' || !this.IsPlainObject(error['context'])) return null;
+        const ids = error['context']['ids'];
+        return Array.isArray(ids) && ids.length > 0 ? ids.map(id => String(id)) : null;
+    }
+
+    private IsPlainObject(value: unknown): value is Record<string, unknown> {
+        return typeof value === 'object' && value !== null && !Array.isArray(value);
+    }
+
+    /** Throws unless every one of these ids, which a batch read did not return, was reported as not found. */
+    private AssertReportedNotFound(missing: string[], notFound: Set<string>, objectName: string): void {
+        const unexplained = missing.filter(id => !notFound.has(id));
+        if (unexplained.length === 0) return;
+        throw new Error(
+            `[HubSpot] The batch read of ${objectName} did not return ${unexplained.length} requested record(s) ` +
+            `(${unexplained.slice(0, 5).join(', ')}${unexplained.length > 5 ? ', …' : ''}) and did not report them as deleted; stopping so that no record is lost`
+        );
+    }
+
+    /**
+     * Maps a raw CRM record to the flattened shape the sync engine stores. `requested` are the mapped field
+     * names of this read, see {@link AliasRequestedFields}.
+     */
+    private ToSyncRecord(raw: Record<string, unknown>, objectName: string, requested?: string[]): ExternalRecord {
+        const flat = this.AliasRequestedFields(this.FlattenHubSpotRecord(raw), requested);
         return { ExternalID: String(flat['hs_object_id'] ?? ''), ObjectType: objectName, Fields: flat };
+    }
+
+    /**
+     * Adds a mapped field under the mapping's own spelling when HubSpot returned it in another case. HubSpot
+     * names are lower case, but the engine looks up a mapping's source field exactly, so `Custom_Tier` would
+     * miss `custom_tier` and clear the destination. HubSpot's own key stays. A name that matches several keys
+     * is left alone, because picking one would be a guess.
+     */
+    private AliasRequestedFields(fields: Record<string, unknown>, requested: string[] | undefined): Record<string, unknown> {
+        const returned = Object.keys(fields);
+        for (const name of (requested ?? []).map(n => n.trim())) {
+            if (name === '' || Object.hasOwn(fields, name)) continue;
+            const matches = returned.filter(key => key.toLowerCase() === name.toLowerCase());
+            if (matches.length === 1) fields[name] = fields[matches[0]];
+        }
+        return fields;
     }
 
     /** The `after` token of the next page, or undefined on the last one. */
@@ -3156,20 +3332,34 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         if (cursor.Position) filters.push({ propertyName: 'hs_object_id', operator: 'GT', value: cursor.Position });
 
         const url = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}/search`;
-        const response = await this.MakeHTTPRequest(auth, url, 'POST', this.BuildHeaders(auth), {
+        const bodyWith = (properties: string[]): Record<string, unknown> => ({
             filterGroups: [{ filters }],
             sorts: [{ propertyName: 'hs_object_id', direction: 'ASCENDING' }],
-            properties: this.BuildEffectiveProperties(ctx.ObjectName, ctx.RequestedSourceFields),
+            properties,
             limit: Math.min(ctx.BatchSize ?? 100, 100),
         });
+        // A wide mapping does not fit in a search body. Search then finds the records, and their remaining
+        // properties are read by id.
+        const properties = this.BuildEffectiveProperties(ctx.ObjectName, ctx.RequestedSourceFields);
+        const essential = this.EssentialProperties(ctx.ObjectName);
+        const fits = JSON.stringify(bodyWith(properties)).length <= MAX_SEARCH_BODY_CHARS;
+        const deferred = fits ? [] : properties.filter(p => !essential.includes(p));
+
+        const response = await this.MakeHTTPRequest(auth, url, 'POST', this.BuildHeaders(auth), bodyWith(fits ? properties : essential));
         this.AssertFetchSucceeded(response, ctx.ObjectName, !ctx.CurrentCursor);
 
-        const records = this.RequireResults(response, ctx.ObjectName).map(raw => this.ToSyncRecord(raw, ctx.ObjectName));
+        // The scan advances on what search returned, before a record deleted since can be left out.
+        const found = this.RequireResults(response, ctx.ObjectName);
         const remaining = (response.Body as { total?: number }).total ?? 0;
-        if (records.length === 0 && remaining > 0) {
+        if (found.length === 0 && remaining > 0) {
             throw new Error(`[HubSpot] Search for ${ctx.ObjectName} reported ${remaining} more record(s) but returned none, so the scan cannot continue without losing them`);
         }
-        const position = this.AssertAscendingIds(records, cursor.Position, ctx.ObjectName);
+        const position = this.AssertAscendingIds(found.map(raw => this.ToSyncRecord(raw, ctx.ObjectName)), cursor.Position, ctx.ObjectName);
+        const page = await this.ReadDeferredProperties(auth, ctx.ObjectName, found, deferred, false);
+        const batch = {
+            Records: page.Results.map(raw => this.ToSyncRecord(raw, ctx.ObjectName, ctx.RequestedSourceFields)),
+            ...(page.Warnings.length > 0 ? { Warnings: page.Warnings } : {}),
+        };
 
         const progress: HubSpotScanCursor = {
             Phase: 'live',
@@ -3177,14 +3367,14 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             Watermark: cursor.Watermark ?? this.WatermarkOfScan(response),
         };
         // As in FetchNonCRMChanges, a page token on an empty page is not a next page.
-        if (records.length > 0 && this.NextAfter(response) != null) {
-            return { Records: records, HasMore: true, NextCursor: JSON.stringify(progress) };
+        if (found.length > 0 && this.NextAfter(response) != null) {
+            return { ...batch, HasMore: true, NextCursor: JSON.stringify(progress) };
         }
         if (await this.AppliesDeletes(ctx)) {
             const next: HubSpotScanCursor = { ...progress, Phase: 'archived', Position: undefined };
-            return { Records: records, HasMore: true, NextCursor: JSON.stringify(next) };
+            return { ...batch, HasMore: true, NextCursor: JSON.stringify(next) };
         }
-        return { Records: records, HasMore: false, NewWatermarkValue: this.FinalWatermark(watermark, progress) };
+        return { ...batch, HasMore: false, NewWatermarkValue: this.FinalWatermark(watermark, progress) };
     }
 
     /**
@@ -3202,21 +3392,21 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      */
     private async FetchArchivedChanges(ctx: FetchContext, watermark: string, cursor: HubSpotScanCursor): Promise<FetchBatchResult> {
         const auth = await this.Authenticate(ctx.CompanyIntegration as MJCompanyIntegrationEntity, ctx.ContextUser as UserInfo);
-        const properties = this.BuildPropertiesParam(ctx.ObjectName, ctx.RequestedSourceFields);
-        const baseUrl = `${HUBSPOT_API_BASE}/crm/v3/objects/${ctx.ObjectName}?archived=true&limit=100${properties}`;
         const deadline = Date.now() + ARCHIVED_SCAN_BUDGET_MS;
 
         let deleted: ExternalRecord[] = [];
         let position = cursor.Position;
         do {
-            const url = position ? `${baseUrl}&after=${encodeURIComponent(position)}` : baseUrl;
+            const { URL: url, Deferred: deferred } = this.PlanListRequest(ctx, 'archived=true&limit=100', position);
             const response = await this.MakeHTTPRequest(auth, url, 'GET', this.BuildHeaders(auth));
             if (!position && [400, 404, 405].includes(response.Status)) {
                 return this.WithoutDeleteDetection(ctx.ObjectName, response.Status, this.FinalWatermark(watermark, cursor));
             }
             this.AssertFetchSucceeded(response, ctx.ObjectName, false);
 
-            deleted = this.ArchivedSince(this.RequireResults(response, ctx.ObjectName), watermark, ctx.ObjectName);
+            const recent = this.ArchivedSince(this.RequireResults(response, ctx.ObjectName), watermark);
+            const page = await this.ReadDeferredProperties(auth, ctx.ObjectName, recent, deferred, true);
+            deleted = page.Results.map(raw => ({ ...this.ToSyncRecord(raw, ctx.ObjectName, ctx.RequestedSourceFields), IsDeleted: true }));
             const next = this.NextAfter(response);
             if (next != null && next === position) {
                 throw new Error(`[HubSpot] The archived ${ctx.ObjectName} listing returned the same page token twice ('${next}'), so the scan cannot advance`);
@@ -3235,11 +3425,9 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * each record, because a live row must never reach the delete pipeline. A record with no
      * `archivedAt` is kept: applying a delete twice is harmless, and dropping it would lose the delete.
      */
-    private ArchivedSince(page: Record<string, unknown>[], watermark: string, objectName: string): ExternalRecord[] {
+    private ArchivedSince(page: Record<string, unknown>[], watermark: string): Record<string, unknown>[] {
         const since = Date.parse(watermark);
-        return page
-            .filter(raw => raw['archived'] === true && (raw['archivedAt'] == null || Date.parse(String(raw['archivedAt'])) >= since))
-            .map(raw => ({ ...this.ToSyncRecord(raw, objectName), IsDeleted: true }));
+        return page.filter(raw => raw['archived'] === true && (raw['archivedAt'] == null || Date.parse(String(raw['archivedAt'])) >= since));
     }
 
     /** Ends a scan whose object type has no archived listing: complete, but saying deletes were not read. */
@@ -3538,6 +3726,17 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         return obj ? obj.Fields.map(f => f.Name) : [];
     }
 
+    /** The names of the active fields saved for an object, custom ones included. Empty when it is not in the engine cache. */
+    private GetSavedFieldNames(integrationID: string, objectName: string): string[] {
+        let objectID: string;
+        try {
+            objectID = this.GetCachedObject(integrationID, objectName).ID;
+        } catch {
+            return []; // GetCachedObject throws only when the object is not in the cache
+        }
+        return this.GetCachedFields(objectID).map(f => f.Name);
+    }
+
     /**
      * Returns the configured upsert key (unique business property to match on) for an
      * object from HUBSPOT_OBJECTS metadata, or undefined if the object declares none.
@@ -3556,34 +3755,44 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * static list, so unmapped default properties keep arriving (and keep flowing into
      * CustomOverflow) once the engine starts sending mapped fields (Integrations #425).
      *
-     * Note: hs_object_id is NOT included — it's the top-level `id` field on every HubSpot
-     * response and is injected by FlattenHubSpotRecord regardless of `?properties=`.
-     * Essential system properties (always included):
-     * - GetWatermarkField(objectName) — the per-object modified-date property (object-specific;
-     *   contacts use 'lastmodifieddate', all others use 'hs_lastmodifieddate')
-     * - createdate — creation timestamp
+     * A mapped envelope field (hs_object_id, createdAt, updatedAt, archived) is not added: every HubSpot
+     * response carries those at its top level, and FlattenHubSpotRecord injects them regardless of
+     * `?properties=`.
+     *
+     * Names are trimmed, blanks dropped and duplicates removed ignoring case. HubSpot property names are
+     * always lower case, so a mapped name is sent that way; a static name keeps its spelling. The record
+     * still gets the value under the mapping's spelling, see {@link AliasRequestedFields}.
      */
     private BuildEffectiveProperties(objectName: string, requestedFields?: string[]): string[] {
         const staticFields = this.GetObjectFieldNames(objectName);
-        if (requestedFields && requestedFields.length > 0) {
-            const essentialProperties = [this.GetWatermarkField(objectName), 'createdate'];
-            const merged = new Set([...staticFields, ...requestedFields, ...essentialProperties]);
-            return [...merged];
+        const mapped = (requestedFields ?? [])
+            .map(name => name.trim().toLowerCase())
+            .filter(name => name.length > 0 && !ENVELOPE_FIELDS.has(name));
+        if (mapped.length === 0) return staticFields;
+
+        const merged = new Map<string, string>();
+        for (const name of [...staticFields, ...mapped, ...this.EssentialProperties(objectName)]) {
+            if (!merged.has(name.toLowerCase())) merged.set(name.toLowerCase(), name);
         }
-        return staticFields;
+        return [...merged.values()];
     }
 
     /**
-     * Builds the `properties` query parameter for a HubSpot object type.
-     * Accepts optional `requestedFields` from FetchContext to include custom-mapped properties.
-     * Returns empty string if no properties are configured for the object.
+     * The properties every record page carries, however wide the mapping: the object's modified date
+     * ('lastmodifieddate' on contacts, 'hs_lastmodifieddate' elsewhere) and its creation date.
      */
-    private BuildPropertiesParam(objectName: string, requestedFields?: string[]): string {
-        const properties = this.BuildEffectiveProperties(objectName, requestedFields);
-        if (properties.length > 0) {
-            return `&properties=${properties.join(',')}`;
-        }
-        return '';
+    private EssentialProperties(objectName: string): string[] {
+        return [this.GetWatermarkField(objectName), 'createdate'];
+    }
+
+    /** The `properties` query parameter for an object's default property list. */
+    private BuildPropertiesParam(objectName: string): string {
+        return this.PropertiesParam(this.BuildEffectiveProperties(objectName));
+    }
+
+    /** The `properties` query parameter for these names, or an empty string when there are none. */
+    private PropertiesParam(properties: string[]): string {
+        return properties.length > 0 ? `&properties=${properties.map(p => encodeURIComponent(p)).join(',')}` : '';
     }
 
     // ─── HTTP helpers ────────────────────────────────────────────────

@@ -31,7 +31,7 @@ import type {
     MJIntegrationObjectFieldEntity,
 } from '@memberjunction/core-entities';
 import { IntegrationEngineBase } from '@memberjunction/integration-engine-base';
-import { BaseIntegrationConnector, type FetchContext, type RESTAuthContext, type RESTResponse } from '@memberjunction/integration-engine';
+import { BaseIntegrationConnector, FieldMappingEngine, IntegrationEngine, type FetchContext, type RESTAuthContext, type RESTResponse } from '@memberjunction/integration-engine';
 import { SFMCConnector, SFMCRequestError, type SFMCAuthContext } from '../SFMCConnector.js';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────────────────────────
@@ -1146,5 +1146,598 @@ describe('SFMCConnector — a Retrieve that SFMC answers HTTP 200 with OverallSt
         const result = await connector.FetchChanges(fetchContext('Subscriber'));
         expect(result.Records).toHaveLength(0);
         expect(result.HasMore).toBe(false);
+    });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+describe('SFMCConnector — requested source fields are merged into the Retrieve, never narrow it', () => {
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+
+    const field = (name: string, type = 'string', isPrimaryKey = false): MJIntegrationObjectFieldEntity =>
+        ({ Name: name, Type: type, IsPrimaryKey: isPrimaryKey, Sequence: 0 }) as MJIntegrationObjectFieldEntity;
+    const object = (overrides: Partial<MJIntegrationObjectEntity> = {}): MJIntegrationObjectEntity =>
+        ({ ID: 'io-x', Name: 'Thing', Configuration: null, SupportsIncrementalSync: true, IncrementalWatermarkField: 'ModifiedDate', ...overrides }) as MJIntegrationObjectEntity;
+    const fields = [field('ObjectID', 'string', true), field('Name'), field('ModifiedDate', 'datetime'), field('Client', 'json')];
+    const base = ['ObjectID', 'Name', 'ModifiedDate'];
+    const connector = new SFMCConnector();
+
+    /** The `<Properties>` a captured Retrieve asked for. */
+    const propertiesOf = (request: CapturedRequest): string[] =>
+        [...(request.Envelope ?? '').matchAll(/<par:Properties>(.*?)<\/par:Properties>/g)].map(m => m[1]);
+    const refusal = (names: string): CannedResponse => ({
+        Status: 200,
+        Xml: `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><RetrieveResponseMsg>
+                <OverallStatus>Error: The Request Property(s) ${names} do not match with the fields of Subscriber retrieve</OverallStatus>
+              </RetrieveResponseMsg></soap:Body></soap:Envelope>`,
+    });
+    const subscribers = (): CannedResponse => ({ Status: 200, Xml: fixtureText('soap/subscriber-batch2.soap.xml') });
+
+    it('returns the default list unchanged when nothing is requested', () => {
+        expect(connector.RetrievePropertiesFor(object(), fields)).toEqual(base);
+        expect(connector.RetrievePropertiesFor(object(), fields, [])).toEqual(base);
+    });
+
+    it('keeps the unmapped key, watermark and default properties', () => {
+        expect(connector.RetrievePropertiesFor(object(), fields, ['Name'])).toEqual(base);
+    });
+
+    it('adds a custom property, trimmed and deduped case-insensitively with the declared casing kept', () => {
+        expect(connector.RetrievePropertiesFor(object(), fields, [' Loyalty ', 'loyalty', 'NAME', '', '  '])).toEqual([...base, 'Loyalty']);
+    });
+
+    it('never requests a declared json member — SFMC rejects the whole Retrieve for one', () => {
+        expect(connector.RetrievePropertiesFor(object(), fields, ['Client', 'client', 'Name'])).toEqual(base);
+    });
+
+    it('always adds the key and the watermark, mapped fields or not, and the watermark only for an incremental object', () => {
+        const withoutWatermark = fields.filter(f => f.Name !== 'ModifiedDate');
+        for (const requested of [undefined, [], ['Name']]) {
+            expect(connector.RetrievePropertiesFor(object(), withoutWatermark, requested)).toEqual(['ObjectID', 'Name', 'ModifiedDate']);
+            expect(connector.RetrievePropertiesFor(object({ SupportsIncrementalSync: false }), withoutWatermark, requested)).toEqual(['ObjectID', 'Name']);
+        }
+    });
+
+    describe('a retrieveProperties override', () => {
+        const overridden = (config: Record<string, unknown>): MJIntegrationObjectEntity => object({ Configuration: JSON.stringify({ retrieveProperties: config }) });
+
+        it('is extended by a mapped name without re-adding a declared field it left out', () => {
+            const io = overridden({ properties: ['ObjectID', 'ModifiedDate'] });
+            expect(connector.RetrievePropertiesFor(io, fields, ['Name', 'Loyalty'])).toEqual(['ObjectID', 'ModifiedDate', 'Loyalty']);
+        });
+
+        it('cannot drop the key or the watermark by omission, requested or not', () => {
+            const io = overridden({ properties: ['Label'] });
+            expect(connector.RetrievePropertiesFor(io, fields)).toEqual(['Label', 'ObjectID', 'ModifiedDate']);
+            expect(connector.RetrievePropertiesFor(io, fields, ['ObjectID', 'ModifiedDate'])).toEqual(['Label', 'ObjectID', 'ModifiedDate']);
+            expect(connector.ProtectedPropertiesFor(io, fields)).toEqual(['Label', 'ObjectID', 'ModifiedDate']);
+        });
+
+        it('drops them only when notRetrievable says so, and mapping one does not bring it back', () => {
+            const io = overridden({ properties: ['Label'], notRetrievable: ['objectid', 'Nope'] });
+            expect(connector.RetrievePropertiesFor(io, fields, ['ObjectID', 'Nope'])).toEqual(['Label', 'ModifiedDate']);
+            expect(connector.RetrievePropertiesFor(overridden({ notRetrievable: ['Name'] }), fields, ['Name'])).toEqual(['ObjectID', 'ModifiedDate']);
+        });
+
+        it('is used by no shipped object, so none can lose its key or watermark to one', () => {
+            expect(readFileSync(METADATA_FILE, 'utf-8')).not.toContain('retrieveProperties');
+        });
+    });
+
+    it('FetchChanges sends the default properties plus the mapped custom one', async () => {
+        const plain = new MockedSFMCConnector().Enqueue(subscribers());
+        await plain.FetchChanges(fetchContext('Subscriber'));
+        const mapped = new MockedSFMCConnector().Enqueue(subscribers());
+        const result = await mapped.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['EmailAddress', 'Loyalty'] }));
+
+        expect(propertiesOf(mapped.Requests[0])).toEqual([...propertiesOf(plain.Requests[0]), 'Loyalty']);
+        expect(result.Records.length).toBeGreaterThan(0);
+        expect(result.Warnings).toBeUndefined();
+    });
+
+    it('drops only the mapped property SFMC refuses, warns, and keeps it dropped for later batches', async () => {
+        const mocked = new MockedSFMCConnector().Enqueue(
+            refusal('First Name'),
+            { Status: 200, Xml: fixtureText('soap/subscriber-batch1.soap.xml') }, // MoreDataAvailable
+            subscribers(),
+        );
+        const result = await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['First Name', 'Loyalty'] }));
+
+        expect(mocked.Requests).toHaveLength(3);
+        expect(propertiesOf(mocked.Requests[0])).toEqual(expect.arrayContaining(['SubscriberKey', 'First Name', 'Loyalty']));
+        for (const request of mocked.Requests.slice(1)) {
+            expect(propertiesOf(request)).toEqual(expect.arrayContaining(['SubscriberKey', 'Loyalty']));
+            expect(propertiesOf(request)).not.toContain('First Name');
+        }
+        expect(result.Records.length).toBeGreaterThan(0);
+        expect(result.Warnings?.map(w => w.Code)).toEqual(['REQUESTED_PROPERTY_REJECTED']);
+    });
+
+    it('recovers when SFMC names the refused properties one reply at a time', async () => {
+        const mocked = new MockedSFMCConnector().Enqueue(refusal('First Name'), refusal('Loyalty'), subscribers());
+        const result = await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['First Name', 'Loyalty'] }));
+        expect(mocked.Requests).toHaveLength(3);
+        expect(result.Records.length).toBeGreaterThan(0);
+        expect(result.Warnings).toHaveLength(2);
+    });
+
+    it('still throws when the refused property is a default one', async () => {
+        const mocked = new MockedSFMCConnector().Enqueue(refusal('EmailAddress'));
+        await expect(mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['EmailAddress', 'Loyalty'] })))
+            .rejects.toBeInstanceOf(SFMCRequestError);
+        expect(mocked.Requests).toHaveLength(1);
+    });
+
+    // ── what a refusal names ─────────────────────────────────────────────────────────────────────
+
+    /** Runs one Subscriber read whose first reply is a refusal; returns what the second request dropped. */
+    const droppedAfter = async (refused: string, requested: string[]): Promise<{ dropped: string[]; codes: string[] }> => {
+        const mocked = new MockedSFMCConnector().Enqueue(refusal(refused), subscribers());
+        const result = await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: requested }));
+        expect(mocked.Requests).toHaveLength(2);
+        expect(result.Records.length).toBeGreaterThan(0);
+        const kept = propertiesOf(mocked.Requests[1]);
+        return { dropped: propertiesOf(mocked.Requests[0]).filter(p => !kept.includes(p)), codes: (result.Warnings ?? []).map(w => w.Code) };
+    };
+    const overlapping = ['First Name', 'Old Tier', 'Name', 'Tier'];
+
+    it.each([
+        ['a comma without a space', 'First Name,Old Tier'],
+        ['a comma and a space', 'First Name, Old Tier'],
+        ['other casing and spacing', ' FIRST  name , old tier '],
+        ['a line break after the comma', 'First Name,\n      Old Tier'],
+        ['one name per line', 'First Name\nOld Tier'],
+        ['a line break inside a name', 'First\nName,Old Tier'],
+    ])('drops exactly the refused names and keeps the overlapping ones: %s', async (_label, refused) => {
+        expect(await droppedAfter(refused, overlapping)).toEqual({ dropped: ['First Name', 'Old Tier'], codes: ['REQUESTED_PROPERTY_REJECTED'] });
+    });
+
+    it('reads a refusal whose sentence itself is wrapped over several lines', async () => {
+        const wrapped: CannedResponse = { Status: 200, Xml: (refusal('Loyalty').Xml ?? '').replace('Request Property(s) Loyalty do not', 'Request\n Property(s)\n Loyalty\n do\n not') };
+        const mocked = new MockedSFMCConnector().Enqueue(wrapped, subscribers());
+        await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty', 'Tier'] }));
+        expect(propertiesOf(mocked.Requests[1])).toContain('Tier');
+        expect(propertiesOf(mocked.Requests[1])).not.toContain('Loyalty');
+    });
+
+    it('throws at once when a refusal names a required property next to a mapped one', async () => {
+        const mocked = new MockedSFMCConnector().Enqueue(refusal('Loyalty,EmailAddress'), subscribers());
+        await expect(mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] }))).rejects.toThrow(/EmailAddress/);
+        expect(mocked.Requests).toHaveLength(1);
+    });
+
+    it.each(['ObjectID', 'ModifiedDate'])('never repairs a refused %s, mapped or not', async name => {
+        for (const requested of [undefined, [name, 'Loyalty']]) {
+            const mocked = new MockedSFMCConnector().Enqueue(refusal(name), subscribers());
+            await expect(mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: requested }))).rejects.toBeInstanceOf(SFMCRequestError);
+            expect(mocked.Requests).toHaveLength(1);
+        }
+    });
+
+    /** An HTTP 200 Retrieve reply whose OverallStatus is this text. */
+    const failure = (status: string): CannedResponse => ({ Status: 200, Xml: (refusal('X').Xml ?? '').replace(/Error: [^<]+/, status) });
+
+    it.each([
+        'Error: A timeout occurred during processing',
+        'Error: The operation has timed out while reading property values',
+        'Error: Invalid request',
+        'Error: Unable to process request',
+        'Error: Insufficient permission: the field Loyalty cannot be retrieved',
+        'Error: Invalid token, field list not valid',
+        'Error: Internal server error, properties not found',
+        'Error',
+    ])('passes "%s" on: no mapped property is dropped, nothing is read, the next read still asks for it', async status => {
+        const CompanyIntegration = companyIntegration();
+        const mocked = new MockedSFMCConnector().Enqueue(failure(status), subscribers());
+        const mapped = fetchContext('Subscriber', { CompanyIntegration, RequestedSourceFields: ['Tier'] });
+        await expect(mocked.FetchChanges(mapped)).rejects.toBeInstanceOf(SFMCRequestError);
+        expect(mocked.Requests).toHaveLength(1);
+
+        const recovered = await mocked.FetchChanges(mapped);
+        expect(propertiesOf(mocked.Requests[1])).toContain('Tier');
+        expect(recovered.Warnings).toBeUndefined();
+    });
+
+    it.each([
+        'Error: One or more columns are invalid',
+        'Error: Unknown property in request',
+        'Error: The requested field is not retrievable',
+        'Error: The Request Property(s) Other.Name do not match with the fields of Subscriber retrieve',
+    ])('retries without the mapped extras when SFMC blames the property list without naming one: %s', async status => {
+        const mocked = new MockedSFMCConnector().Enqueue(failure(status), subscribers());
+        const result = await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] }));
+        expect(propertiesOf(mocked.Requests[1])).not.toContain('Loyalty');
+        expect(result.Records.length).toBeGreaterThan(0);
+    });
+
+    it('retries once without the mapped extras when the refusal names nothing we sent', async () => {
+        const vague = failure('Error: Invalid property');
+        const mocked = new MockedSFMCConnector().Enqueue(vague, subscribers());
+        const result = await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] }));
+        expect(mocked.Requests).toHaveLength(2);
+        expect(propertiesOf(mocked.Requests[1])).not.toContain('Loyalty');
+        expect(result.Records.length).toBeGreaterThan(0);
+        expect(result.Warnings?.[0].Message).toContain('Loyalty');
+
+        const stillFailing = new MockedSFMCConnector().Enqueue(vague);
+        await expect(stillFailing.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] }))).rejects.toThrow(/Invalid property/);
+        expect(stillFailing.Requests).toHaveLength(2);
+    });
+
+    it('does not treat a throttle as a refusal', async () => {
+        const mocked = new MockedSFMCConnector().Enqueue({ Status: 500, Xml: fixtureText('soap/fault-rate-limited-500.soap.xml') });
+        await expect(mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] }))).rejects.toMatchObject({ SyncCode: 'RATE_LIMIT_EXCEEDED' });
+        expect(mocked.Requests).toHaveLength(1);
+    });
+
+    // ── refusals outlive one FetchChanges call ───────────────────────────────────────────────────
+
+    it('remembers a refusal across the NextCursor -> CurrentCursor boundary and into the next read', async () => {
+        const CompanyIntegration = companyIntegration();
+        const mapped = { CompanyIntegration, RequestedSourceFields: ['first name', 'Loyalty'] };
+        const mocked = new MockedSFMCConnector().Enqueue(
+            refusal('First Name'),
+            { Status: 200, Xml: fixtureText('soap/subscriber-batch1.soap.xml') }, // MoreDataAvailable
+            subscribers(),
+        );
+        const first = await mocked.FetchChanges(fetchContext('Subscriber', { ...mapped, BatchSize: 1 }));
+        expect(first.HasMore).toBe(true);
+        expect(first.NextCursor).toBeTruthy();
+
+        const second = await mocked.FetchChanges(fetchContext('Subscriber', { ...mapped, BatchSize: 1, CurrentCursor: first.NextCursor }));
+        expect(mocked.Requests).toHaveLength(3); // refusal, repaired page 1, page 2 — no second refusal
+        expect(propertiesOf(mocked.Requests[2])).toEqual(propertiesOf(mocked.Requests[1]));
+        expect(propertiesOf(mocked.Requests[2])).toContain('Loyalty');
+        expect(second.Warnings).toBeUndefined();
+
+        // A new read skips it too, and says once more that the mapped field is not being read.
+        const next = await mocked.FetchChanges(fetchContext('Subscriber', mapped));
+        expect(propertiesOf(mocked.Requests[3])).toEqual(propertiesOf(mocked.Requests[1]));
+        expect(next.Warnings?.map(w => w.Data)).toEqual([{ object: 'Subscriber', properties: ['first name'] }]);
+    });
+
+    it('keeps one connection\'s refusals away from another', async () => {
+        const mocked = new MockedSFMCConnector().Enqueue(refusal('Loyalty'), subscribers());
+        await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] }));
+        await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: ['Loyalty'] })); // a different connection
+        expect(propertiesOf(mocked.Requests[2])).toContain('Loyalty');
+    });
+
+    // ── fields schema sync saved as Discovered ───────────────────────────────────────────────────
+
+    /** A saved field row as schema sync writes one. */
+    const savedField = (Name: string, over: Record<string, unknown> = {}): MetadataFieldRow =>
+        ({ fields: { Name, Type: 'nvarchar', IsPrimaryKey: false, Sequence: 999, MetadataSource: 'Discovered', Status: 'Active', ...over } });
+    /** Seeds the shipped catalog with extra saved fields on one object. */
+    const seedWithFields = (objectName: string, extra: MetadataFieldRow[]): void => {
+        const shipped = metadataObjects;
+        metadataObjects = shipped.map(row => row.fields.Name !== objectName ? row : {
+            ...row, relatedEntities: { 'MJ: Integration Object Fields': [...(row.relatedEntities?.['MJ: Integration Object Fields'] ?? []), ...extra] },
+        });
+        try { seedEngine(companyIntegration()); } finally { metadataObjects = shipped; }
+    };
+
+    it.each([['unmapped', undefined], ['mapped', ['First Name', 'EmailAddress']]])(
+        'a saved Discovered field SFMC will not retrieve does not break the read (%s)', async (_label, requested) => {
+            seedWithFields('Subscriber', [savedField('First Name')]);
+            const mocked = new MockedSFMCConnector().Enqueue(refusal('First Name'), subscribers());
+            const result = await mocked.FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: requested }));
+            expect(propertiesOf(mocked.Requests[1])).not.toContain('First Name');
+            expect(propertiesOf(mocked.Requests[1])).toEqual(expect.arrayContaining(['ObjectID', 'ModifiedDate', 'EmailAddress']));
+            expect(result.Records[0].Fields['First Name']).toBe('Camille'); // still arrives, inside Attributes
+            expect(result.NewWatermarkValue).toBeTruthy();
+        });
+
+    it('protects declared fields only: Discovered and Custom ones are sent but may be dropped, json ones are never sent', () => {
+        const withSaved = [
+            ...fields,
+            { ...field('First Name'), MetadataSource: 'Discovered' },
+            { ...field('Site Code'), MetadataSource: 'Custom' },
+            { ...field('Blob', 'json'), MetadataSource: 'Discovered' },
+        ] as MJIntegrationObjectFieldEntity[];
+        expect(connector.ProtectedPropertiesFor(object(), withSaved)).toEqual(base);
+        expect(connector.RetrievePropertiesFor(object(), withSaved, ['Blob'])).toEqual([...base, 'First Name', 'Site Code']);
+    });
+
+    describe('GetRecord asks for what a full read asks for', () => {
+        const ID = '9f2c1b08-0f06-4f4e-9b2f-6bb9d3f0a003';
+        const row = (): CannedResponse => ({ Status: 200, Xml: (subscribers().Xml ?? '').replace('<par:Attributes>', '<par:Region>EMEA</par:Region><par:Tier>Gold</par:Tier><par:Attributes>') });
+        const get = (mocked: MockedSFMCConnector, CompanyIntegration = companyIntegration()) =>
+            mocked.GetRecord({ CompanyIntegration, ContextUser: CONTEXT_USER, ObjectName: 'Subscriber', ExternalID: ID });
+
+        it('returns saved Discovered and Custom fields', async () => {
+            seedWithFields('Subscriber', [savedField('Region'), savedField('Tier', { MetadataSource: 'Custom' })]);
+            const mocked = new MockedSFMCConnector().Enqueue(row());
+            const record = await get(mocked);
+            expect(propertiesOf(mocked.Requests[0])).toEqual(expect.arrayContaining(['ObjectID', 'ModifiedDate', 'EmailAddress', 'Region', 'Tier']));
+            expect(record?.Fields).toMatchObject({ Region: 'EMEA', Tier: 'Gold' });
+        });
+
+        it('leaves out one SFMC refuses, keeps the rest, and a full read shares that knowledge both ways', async () => {
+            seedWithFields('Subscriber', [savedField('First Name'), savedField('Region')]);
+            const CompanyIntegration = companyIntegration();
+            const mocked = new MockedSFMCConnector().Enqueue(refusal('First Name'), row());
+            expect((await get(mocked, CompanyIntegration))?.Fields).toMatchObject({ Region: 'EMEA', 'First Name': 'Camille' });
+            expect(propertiesOf(mocked.Requests[1])).not.toContain('First Name');
+            await mocked.FetchChanges(fetchContext('Subscriber', { CompanyIntegration }));
+            await get(mocked, CompanyIntegration);
+            for (const request of mocked.Requests.slice(2)) expect(propertiesOf(request)).toEqual(propertiesOf(mocked.Requests[1]));
+        });
+
+        it('fails when SFMC refuses a declared field or is down, instead of returning a thinner record', async () => {
+            seedWithFields('Subscriber', [savedField('Region')]);
+            await expect(get(new MockedSFMCConnector().Enqueue(refusal('EmailAddress')))).rejects.toThrow(/EmailAddress/);
+            const down = new MockedSFMCConnector().Enqueue(failure('Error: A timeout occurred during processing'));
+            await expect(get(down)).rejects.toThrow(/timeout/);
+            expect(down.Requests).toHaveLength(1);
+        });
+
+        it('returns null when only another record comes back', async () => {
+            const mocked = new MockedSFMCConnector().Enqueue({ Status: 200, Xml: fixtureText('soap/subscriber-batch1.soap.xml').replace('MoreDataAvailable', 'OK') });
+            expect(await get(mocked)).toBeNull();
+        });
+
+        /** The engine's own three-way comparison of the last synced values, ours and SFMC's. */
+        const combine = async (mocked: MockedSFMCConnector, ci: MJCompanyIntegrationEntity, ours: Record<string, unknown>, base: Record<string, unknown>) => {
+            const engine = IntegrationEngine.prototype as unknown as { computePushCombine(...args: unknown[]): Promise<{ action: string; attributes: Record<string, unknown> }> };
+            const self = Object.assign(Object.create(IntegrationEngine.prototype) as object, { rateLimit: async () => undefined });
+            const maps = [['Region', 'Region'], ['EmailAddress', 'Email']].map(([SourceFieldName, DestinationFieldName]) => ({ SourceFieldName, DestinationFieldName }));
+            return engine.computePushCombine.call(self,
+                { Fields: { ...ours, __mj_integration_LastSyncedSnapshot: JSON.stringify(base) }, RecordID: 'r1' },
+                { connector: mocked, companyIntegration: ci }, { ExternalObjectName: 'Subscriber', ConflictResolution: 'SourceWins' }, maps, ours, ID, CONTEXT_USER, undefined);
+        };
+
+        it.each([['a saved Discovered field', true], ['a field that is only mapped', false]])(
+            'so the engine pushes an edit to %s that nobody changed in SFMC, instead of seeing a conflict', async (_label, saved) => {
+                if (saved) seedWithFields('Subscriber', [savedField('Region')]);
+                const CompanyIntegration = companyIntegration();
+                const mocked = new MockedSFMCConnector().Enqueue(row());
+                await mocked.FetchChanges(fetchContext('Subscriber', { CompanyIntegration, RequestedSourceFields: ['Region', 'EmailAddress'] }));
+                const synced = { Region: 'EMEA', Email: 'cmoreau@example.com' };
+                const result = await combine(mocked, CompanyIntegration, { ...synced, Region: 'APAC' }, synced);
+                expect(propertiesOf(mocked.Requests[1])).toContain('Region');
+                expect(result.attributes).toEqual({ Region: 'APAC' });
+            });
+
+        it.each([
+            ['Discovered', null], ['Custom', null],
+            ['Discovered', { properties: ['ObjectID', 'EmailAddress', 'ModifiedDate'] }], ['Custom', { properties: ['ObjectID', 'EmailAddress', 'ModifiedDate'] }],
+        ])('on an instance that never pulled: a saved %s field is compared, with retrieveProperties %j', async (MetadataSource, retrieveProperties) => {
+            seedWithFields('Subscriber', [savedField('Region', { MetadataSource })]);
+            if (retrieveProperties) {
+                const io = IntegrationEngineBase.Instance.GetIntegrationObject(INTEGRATION_ID, 'Subscriber') as unknown as { Configuration: string };
+                io.Configuration = JSON.stringify({ ...JSON.parse(io.Configuration), retrieveProperties });
+            }
+            const synced = { Region: 'EMEA', Email: 'cmoreau@example.com' };
+            const push = async (response: CannedResponse) => {
+                const mocked = new MockedSFMCConnector().Enqueue(response);
+                const result = await combine(mocked, companyIntegration(), { ...synced, Region: 'APAC' }, synced);
+                expect(propertiesOf(mocked.Requests[0])).toContain('Region');
+                return result;
+            };
+            expect((await push(row())).attributes).toEqual({ Region: 'APAC' }); // only we changed it
+            expect((await push({ ...row(), Xml: (row().Xml ?? '').replace('>EMEA<', '>LATAM<') })).attributes).toEqual({}); // SourceWins
+        });
+    });
+
+    // ── fallback identity ────────────────────────────────────────────────────────────────────────
+
+    it('keeps the fallback ExternalID when a mapping adds a property to a row without its key', async () => {
+        const row = (extra: string): CannedResponse => ({
+            Status: 200,
+            Xml: (subscribers().Xml ?? '').replace(/<par:ObjectID>[^<]*<\/par:ObjectID>/, `<par:ObjectID xsi:nil="true"/>${extra}`),
+        });
+        const read = async (response: CannedResponse, requested?: string[]) =>
+            (await new MockedSFMCConnector().Enqueue(response).FetchChanges(fetchContext('Subscriber', { RequestedSourceFields: requested }))).Records[0];
+
+        const plain = await read(row(''));
+        const mapped = await read(row('<par:Loyalty>Gold</par:Loyalty>'), ['loyalty']);
+        const alsoHoisted = await read(row(''), ['First Name']); // arrives in Attributes whether mapped or not
+
+        expect(plain.ExternalID).toMatch(/^[0-9a-f]{64}$/);
+        expect(mapped.Fields.Loyalty).toBe('Gold');
+        expect(mapped.ExternalID).toBe(plain.ExternalID);
+        expect(alsoHoisted.ExternalID).toBe(plain.ExternalID);
+        // The base content still decides identity.
+        expect((await read({ ...row(''), Xml: (row('').Xml ?? '').replace('Camille', 'Zoe') })).ExternalID).not.toBe(plain.ExternalID);
+    });
+
+    // ── Data Extensions ──────────────────────────────────────────────────────────────────────────
+
+    describe('a Data Extension reads the same way before and after schema sync saves it', () => {
+        const AIRLINES = 'DataExtensionObject[Airlines]';
+        const columns = (): CannedResponse => ({ Status: 200, Xml: fixtureText('soap/dataextensionfield-airlines.soap.xml') });
+        const rows = (): CannedResponse => ({ Status: 200, Xml: fixtureText('soap/dataextensionobject-airlines-rows.soap.xml') });
+        const liveColumns = ['IATA-Code', 'Airline', 'Country', 'Loyalty_Tier__c'];
+        const seedSaved = (names: string[], key: string | null = 'IATA-Code', io: Record<string, unknown> = {}): void => seedEngine(companyIntegration(), [{
+            fields: { Name: AIRLINES, APIPath: '/Service.asmx', Status: 'Active', MetadataSource: 'Discovered', SupportsIncrementalSync: false, IncrementalWatermarkField: null, Configuration: null, ...io },
+            relatedEntities: { 'MJ: Integration Object Fields': names.map(n => savedField(n, { IsPrimaryKey: n === key })) },
+        }]);
+        const read = async (responses: CannedResponse[], over: Partial<FetchContext> = {}) => {
+            const mocked = new MockedSFMCConnector().Enqueue(...responses);
+            return { mocked, result: await mocked.FetchChanges(fetchContext(AIRLINES, over)) };
+        };
+
+        it.each([['unsaved', null], ['saved', ['IATA-Code', 'Airline', 'Country']]])(
+            '%s: requests every live column, ignores an invalid mapping, picks up a new column', async (_label, saved) => {
+                if (saved) seedSaved(saved);
+                const { mocked, result } = await read([columns(), rows()], { RequestedSourceFields: ['Nope', 'Country'] });
+                expect(mocked.Requests).toHaveLength(2);
+                expect(mocked.Requests[1].ObjectType).toBe(AIRLINES);
+                expect(propertiesOf(mocked.Requests[1])).toEqual(liveColumns);
+                expect(result.Records.map(r => r.ExternalID)).toEqual(['AA', 'BA']);
+                expect(result.Records[0].Fields).toMatchObject({ Country: 'United States', Loyalty_Tier__c: 'Platinum', Tenant_Promo_Segment__c: 'SPRING-FLYER-2024' });
+                expect(result.Warnings).toBeUndefined();
+            });
+
+        it('saved: does not request a saved column the Data Extension no longer has', async () => {
+            seedSaved(['IATA-Code', 'Airline', 'Dropped']);
+            const { mocked } = await read([columns(), rows()]);
+            expect(propertiesOf(mocked.Requests[1])).toEqual(liveColumns);
+        });
+
+        it('saved: reads the saved columns, with a warning, when the live ones cannot be listed', async () => {
+            seedSaved(['IATA-Code', 'Airline']);
+            const { mocked, result } = await read([{ Status: 500, Xml: fixtureText('soap/fault-invalid-token.soap.xml') }, rows()], { RequestedSourceFields: ['airline', ' '] });
+            expect(propertiesOf(mocked.Requests[1])).toEqual(['IATA-Code', 'Airline']);
+            expect(result.Records.map(r => r.ExternalID)).toEqual(['AA', 'BA']);
+            expect(result.Warnings?.map(w => w.Code)).toEqual(['DE_COLUMNS_UNKNOWN']);
+        });
+
+        it('saved: fails with the reason SFMC gave when the live columns cannot be listed and a mapped one is not saved', async () => {
+            seedSaved(['IATA-Code', 'Airline']);
+            const mocked = new MockedSFMCConnector().Enqueue(failure('Error: A timeout occurred during processing'), rows());
+            await expect(mocked.FetchChanges(fetchContext(AIRLINES, { RequestedSourceFields: ['Airline', 'Loyalty_Tier__c'] }))).rejects.toThrow(/DataExtensionField failed.*timeout/);
+            expect(mocked.Requests).toHaveLength(1); // no rows were read without it
+        });
+
+        it('a key column called CustomerKey is read from the row, not from the SOAP envelope', async () => {
+            const renamed = (response: CannedResponse): CannedResponse => ({ ...response, Xml: (response.Xml ?? '').replaceAll('<par:Name>IATA-Code<', '<par:Name>CustomerKey<') });
+            for (const saved of [false, true]) {
+                if (saved) seedSaved(['CustomerKey', 'Airline'], 'CustomerKey');
+                const { result } = await read([renamed(columns()), renamed(rows())]);
+                expect(result.Records.map(r => [r.ExternalID, r.Fields.CustomerKey])).toEqual([['AA', 'AA'], ['BA', 'BA']]);
+            }
+            const { record } = await getOne('BA', renamed(columns()), renamed(rows()));
+            expect(record?.ExternalID).toBe('BA');
+            expect(record?.Fields).toMatchObject({ CustomerKey: 'BA', Airline: 'British Airways' });
+            expect((await getOne('Airlines', renamed(columns()), renamed(rows()))).record).toBeNull();
+            // A row that comes without its key column is hashed, never keyed on the envelope.
+            const { result } = await read([renamed(columns()), rows()]);
+            for (const r of result.Records) expect(r.ExternalID).toMatch(/^[0-9a-f]{64}$/);
+        });
+
+        it('a mapping in the saved spelling finds the column SFMC spells differently, and the identity stays', async () => {
+            seedSaved(['iata-code', 'airline'], 'iata-code');
+            const { result } = await read([columns(), rows()], { RequestedSourceFields: ['iata-code', 'airline', 'COUNTRY'] });
+            const { record } = await getOne('BA', columns(), rows());
+            expect(result.Records.map(r => r.ExternalID)).toEqual(['AA', 'BA']);
+            expect(result.Records[1].Fields).toMatchObject({ 'IATA-Code': 'BA', Airline: 'British Airways' });
+            const maps = [['iata-code', 'Code'], ['airline', 'Name'], ['COUNTRY', 'Country']].map(([SourceFieldName, DestinationFieldName]) => ({
+                SourceFieldName, DestinationFieldName, Status: 'Active', TransformPipeline: JSON.stringify([{ Type: 'coerce', Config: { TargetType: 'string' } }]),
+            })) as unknown as Parameters<FieldMappingEngine['Apply']>[1];
+            const mapped = (records: Parameters<FieldMappingEngine['Apply']>[0], fieldMaps = maps) => new FieldMappingEngine().Apply(records, fieldMaps, 'Airlines').map(r => r.MappedFields);
+            expect(mapped(result.Records)).toEqual([
+                { Code: 'AA', Name: 'American Airlines', Country: 'United States' }, { Code: 'BA', Name: 'British Airways', Country: 'United Kingdom' },
+            ]);
+            expect(mapped(record ? [record] : [], maps.slice(0, 2))).toEqual([{ Code: 'BA', Name: 'British Airways' }]); // saved spellings, on a fresh instance
+        });
+
+        it('saved: refuses to read once the saved key column is gone, instead of changing every identity', async () => {
+            seedSaved(['Old-Key', 'Airline'], 'Old-Key');
+            await expect(read([columns(), rows()])).rejects.toThrow(/Old-Key/);
+        });
+
+        it('saved without a key: a new live column does not change the fallback ExternalID', async () => {
+            const saved = ['IATA-Code', 'Airline', 'Country'];
+            seedSaved(saved, null);
+            const withNew = (await read([columns(), rows()])).result;
+            // What SFMC returned when only the saved columns existed.
+            const before = (rows().Xml ?? '').replace(/<par:Property>\s*<par:Name>Loyalty_Tier__c<\/par:Name>[\s\S]*?<\/par:Property>/g, '');
+            const without = (await read([{ Status: 500, Xml: fixtureText('soap/fault-invalid-token.soap.xml') }, { Status: 200, Xml: before }])).result;
+            expect(withNew.Records[0].Fields.Loyalty_Tier__c).toBe('Platinum');
+            expect(without.Records[0].Fields).not.toHaveProperty('Loyalty_Tier__c');
+            expect(withNew.Records.map(r => r.ExternalID)).toEqual(without.Records.map(r => r.ExternalID));
+        });
+
+        /** The Airlines rows as they come back when SFMC lists the columns the other way round. */
+        const reversed = (xml: string): string => xml.replace(/<par:Properties>[\s\S]*?<\/par:Properties>/g, block =>
+            `<par:Properties>${(block.match(/<par:Property>[\s\S]*?<\/par:Property>/g) ?? []).reverse().join('')}</par:Properties>`);
+        const xml = (Xml: string): CannedResponse => ({ Status: 200, Xml });
+
+        it.each([['unsaved', null], ['saved', ['IATA-Code', 'Airline', 'Country']]])(
+            '%s without a key: the order SFMC lists the columns in does not change the ExternalID', async (_label, saved) => {
+                if (saved) seedSaved(saved, null);
+                const keyless = xml((columns().Xml ?? '').replace(/<par:IsPrimaryKey>true/g, '<par:IsPrimaryKey>false'));
+                const one = (await read([keyless, rows()])).result;
+                const other = (await read([keyless, xml(reversed(rows().Xml ?? ''))])).result;
+                expect(one.Records[0].ExternalID).toMatch(/^[0-9a-f]{64}$/);
+                expect(other.Records.map(r => r.ExternalID)).toEqual(one.Records.map(r => r.ExternalID));
+                expect(new Set(one.Records.map(r => r.ExternalID)).size).toBe(2);
+            });
+
+        /** The Airlines rows with both rows equal in the saved columns, so only the new ones differ. */
+        const twins = (): string => (rows().Xml ?? '').replace('>BA<', '>AA<').replace('>British Airways<', '>American Airlines<').replace('>United Kingdom<', '>United States<');
+
+        it('saved without a key: refuses rows that differ only in a new column instead of giving both one ExternalID', async () => {
+            seedSaved(['IATA-Code', 'Airline', 'Country'], null);
+            await expect(read([columns(), xml(twins())])).rejects.toThrow(/two different rows have the same identity[\s\S]*Declare a primary key[\s\S]*refresh the integration schema/);
+        });
+
+        it('saved without a key: finds such rows across the pages of one read, but not across two reads', async () => {
+            seedSaved(['IATA-Code', 'Airline', 'Country'], null);
+            const [first, second] = [0, 1].map(drop => {
+                let n = -1;
+                return twins().replace(/<par:Results [\s\S]*?<\/par:Results>/g, row => (++n === drop ? '' : row));
+            });
+            const more = xml(first.replace('>OK<', '>MoreDataAvailable<'));
+            const CompanyIntegration = companyIntegration();
+            const mocked = new MockedSFMCConnector().Enqueue(columns(), more, columns(), xml(second), columns(), xml(second));
+            const page = await mocked.FetchChanges(fetchContext(AIRLINES, { CompanyIntegration, BatchSize: 1 }));
+            expect(page.HasMore).toBe(true);
+            await expect(mocked.FetchChanges(fetchContext(AIRLINES, { CompanyIntegration, BatchSize: 1, CurrentCursor: page.NextCursor }))).rejects.toThrow(/same identity/);
+            expect((await mocked.FetchChanges(fetchContext(AIRLINES, { CompanyIntegration }))).Records).toHaveLength(1);
+        });
+
+        it('saved without a key: lets rows through that are equal in every column', async () => {
+            seedSaved(['IATA-Code', 'Airline', 'Country'], null);
+            const same = twins().replace('>Gold<', '>Platinum<').replace('>TRANSATLANTIC-2024<', '>SPRING-FLYER-2024<');
+            expect((await read([columns(), xml(same)])).result.Records).toHaveLength(2);
+        });
+
+        it('saved with a watermark: still filters and advances it', async () => {
+            seedSaved(['IATA-Code', 'Airline'], 'IATA-Code', { SupportsIncrementalSync: true, IncrementalWatermarkField: 'Airline' });
+            const { mocked, result } = await read([columns(), rows()], { WatermarkValue: '2024-01-01T00:00:00' });
+            expect(mocked.Requests[1].Envelope).toContain('<par:Property>Airline</par:Property>');
+            expect(result.NewWatermarkValue).toBe('British Airways');
+        });
+
+        it('saved: GetRecord requests the live columns too', async () => {
+            seedSaved(['IATA-Code', 'Airline']);
+            const mocked = new MockedSFMCConnector().Enqueue(columns(), rows());
+            const record = await mocked.GetRecord({ CompanyIntegration: companyIntegration(), ContextUser: CONTEXT_USER, ObjectName: AIRLINES, ExternalID: 'BA' } as Parameters<SFMCConnector['GetRecord']>[0]);
+            expect(propertiesOf(mocked.Requests[1])).toEqual(liveColumns);
+            expect(record?.ExternalID).toBe('BA');
+        });
+
+        /** Reads one Airlines row by id from these replies. */
+        const getOne = async (ExternalID: string, ...responses: CannedResponse[]) => {
+            const mocked = new MockedSFMCConnector().Enqueue(...responses);
+            return { mocked, record: await mocked.GetRecord({ CompanyIntegration: companyIntegration(), ContextUser: CONTEXT_USER, ObjectName: AIRLINES, ExternalID }) };
+        };
+
+        it('saved under another spelling: GetRecord filters, matches and identifies by the live key column', async () => {
+            seedSaved(['iata-code', 'airline'], 'iata-code');
+            const { mocked, record } = await getOne('BA', columns(), rows());
+            expect(mocked.Requests[1].Envelope).toContain('<par:Property>IATA-Code</par:Property>');
+            expect(record?.ExternalID).toBe('BA');
+            expect(record?.Fields).toMatchObject({ 'IATA-Code': 'BA', Airline: 'British Airways' });
+        });
+
+        it('GetRecord returns null, not some other row, when no row has the key', async () => {
+            seedSaved(['iata-code', 'airline'], 'iata-code');
+            expect((await getOne('ZZ', columns(), rows())).record).toBeNull();
+        });
+
+        it('GetRecord looks for a composite key through every batch its first component returns', async () => {
+            seedEngine(companyIntegration(), [{
+                fields: { Name: AIRLINES, APIPath: '/Service.asmx', Status: 'Active', SupportsIncrementalSync: false, IncrementalWatermarkField: null, Configuration: null },
+                relatedEntities: { 'MJ: Integration Object Fields': [savedField('IATA-Code', { IsPrimaryKey: true, Sequence: 1 }), savedField('Country', { IsPrimaryKey: true, Sequence: 2 })] },
+            }]);
+            const sameCode = (rows().Xml ?? '').replace('>BA<', '>AA<');
+            const early = sameCode.replace('>OK<', '>MoreDataAvailable<').replace('>United Kingdom<', '>France<');
+            const { mocked, record } = await getOne('AA|United Kingdom', columns(), xml(early), xml(sameCode));
+            expect(mocked.Requests).toHaveLength(3);
+            expect(mocked.Requests[2].Envelope).toContain('ContinueRequest');
+            expect(record?.ExternalID).toBe('AA|United Kingdom');
+        });
+    });
+
+    it('a REST read is the same request with or without requested fields', async () => {
+        const page = { Status: 200, Json: fixtureJson('rest/campaigns-page2.json') };
+        const plain = new MockedSFMCConnector().Enqueue(page);
+        await plain.FetchChanges(fetchContext('Campaign', { BatchSize: 2 }));
+        const mapped = new MockedSFMCConnector().Enqueue(page);
+        await mapped.FetchChanges(fetchContext('Campaign', { BatchSize: 2, RequestedSourceFields: ['name'] }));
+        expect(mapped.Requests.map(r => r.URL)).toEqual(plain.Requests.map(r => r.URL));
     });
 });

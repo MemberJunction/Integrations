@@ -354,7 +354,7 @@ describe('FontevaConnector (mocked API)', () => {
             expect(url).toContain('/services/apexrest/FDService/AssignmentService');
             expect(url).toContain('filter=SystemModstamp+%3E%3D+2026-01-01T00%3A00%3A00.000Z');
             expect(url).toContain('limit=100');
-            expect(url).toContain('sort=SystemModstamp');
+            expect(url).toContain('sort=Id');
             expect(url).toContain('sorDir=ASC');
 
             expect(result.Records.length).toBe(1);

@@ -236,6 +236,24 @@ export class SFMCRequestError extends Error {
     }
 }
 
+/** What one SOAP `Retrieve` read asks for. `Properties` shrinks as SFMC refuses optional names. */
+interface SoapRetrievePlan {
+    ObjectName: string;
+    /** Connection and object, the key into the remembered refusals. */
+    CacheKey: string;
+    Properties: string[];
+    /** Normalized names that must never be dropped. */
+    Required: Set<string>;
+    /** Normalized names requested only because a field is mapped. */
+    MappedOnly: Set<string>;
+    Warnings: FetchWarning[];
+}
+
+/** The `Name`/`Value` containers whose entries are lifted onto the record root, with their item element. */
+const HOIST_CONTAINERS: ReadonlyArray<readonly [container: string, item: string]> = [
+    ['Properties', 'Property'], ['Attributes', 'Attribute'], ['Keys', 'Key'],
+];
+
 /** A parsed XML element. Names are LOCAL (namespace prefix stripped) so parsing is prefix-agnostic. */
 interface XmlNode {
     Name: string;
@@ -394,6 +412,22 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
      * instance served — which is the same connection the engine is mid-sync on when it asks.
      */
     private lastIntegrationID: string | null = null;
+    /**
+     * Retrieve properties SFMC refused, lower-cased, per connection and object. A refusal fails the whole
+     * request, and the engine resumes a long read through separate `FetchChanges` calls, so forgetting one
+     * would repeat the failure on every page.
+     */
+    private readonly rejectedProperties = new Map<string, Set<string>>();
+    /**
+     * The mapped fields of the last read, per connection and object. The engine names them only when it calls
+     * `FetchChanges`, but compares the same fields against `GetRecord` when it pushes.
+     */
+    private readonly mappedFields = new Map<string, string[]>();
+    /**
+     * The hash-identified rows of a Data Extension read in progress, per connection and object: ExternalID to a
+     * digest of the full row. Kept across the pages of one read. See {@link AssertDistinctIdentities}.
+     */
+    private readonly keylessRows = new Map<string, Map<string, string>>();
 
     // ── Identity + capabilities ──────────────────────────────────────────────────────────────────
 
@@ -805,14 +839,25 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
      * filtered to that DE by its CustomerKey. The vendor reports per-column type, length, precision,
      * scale, default, required-ness, nullability and primary-key membership, so every one of those is
      * PROVEN rather than inferred — nothing is fabricated when the vendor stays silent.
+     *
+     * Best-effort for discovery: any failure yields `[]`. A read uses {@link ReadDataExtensionColumns}.
      */
     private async EnumerateDataExtensionColumns(
         companyIntegration: MJCompanyIntegrationEntity,
         dataExtensionKey: string,
         contextUser: UserInfo,
     ): Promise<ExternalFieldSchema[]> {
+        return this.ReadDataExtensionColumns(companyIntegration, dataExtensionKey, contextUser).catch(() => []);
+    }
+
+    /** The columns of {@link EnumerateDataExtensionColumns}, throwing when SFMC cannot list them. */
+    private async ReadDataExtensionColumns(
+        companyIntegration: MJCompanyIntegrationEntity,
+        dataExtensionKey: string,
+        contextUser: UserInfo,
+    ): Promise<ExternalFieldSchema[]> {
         const objectType = this.DeclaredMechanismType(companyIntegration, 1, DEFAULT_DE_FIELD_OBJECT_TYPE);
-        const rows = await this.RetrieveAllSafely(
+        const rows = await this.RetrieveAll(
             companyIntegration, contextUser, objectType,
             ['ObjectID', 'Name', 'FieldType', 'MaxLength', 'Precision', 'Scale', 'DefaultValue',
                 'IsRequired', 'IsPrimaryKey', 'IsNillable', 'Ordinal'],
@@ -873,11 +918,11 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
     public override async FetchChanges(ctx: FetchContext): Promise<FetchBatchResult> {
         this.lastIntegrationID = ctx.CompanyIntegration.IntegrationID;
         const obj = this.TryGetCachedObject(ctx.CompanyIntegration.IntegrationID, ctx.ObjectName);
-        if (!obj) {
-            const deKey = this.DataExtensionKeyFromObjectName(ctx.CompanyIntegration, ctx.ObjectName);
-            if (!deKey) throw new Error(`IntegrationObject not found: "${ctx.ObjectName}" for integration ${ctx.CompanyIntegration.IntegrationID}`);
-            return this.FetchDataExtensionRows(ctx, deKey);
-        }
+        // Decided by name BEFORE the cache check: a Data Extension reads the same way whether or not
+        // schema sync has saved it yet.
+        const deKey = this.DataExtensionKeyFromObjectName(ctx.CompanyIntegration, ctx.ObjectName);
+        if (deKey) return this.FetchDataExtensionRows(ctx, deKey, obj);
+        if (!obj) throw new Error(`IntegrationObject not found: "${ctx.ObjectName}" for integration ${ctx.CompanyIntegration.IntegrationID}`);
         return this.ResolveTransport(obj) === 'soap' ? this.FetchSoapChanges(ctx, obj) : this.FetchRestChanges(ctx, obj);
     }
 
@@ -897,7 +942,9 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
     private async FetchSoapChanges(ctx: FetchContext, obj: MJIntegrationObjectEntity): Promise<FetchBatchResult> {
         const fields = this.GetCachedFields(obj.ID);
         const objectType = this.SoapObjectTypeFor(obj);
-        const properties = this.RetrievePropertiesFor(obj, fields, ctx.RequestedSourceFields);
+        const mappedKey = this.ObjectCacheKey(ctx.CompanyIntegration, obj.Name);
+        if (ctx.RequestedSourceFields) this.mappedFields.set(mappedKey, ctx.RequestedSourceFields);
+        const plan = this.PlanSoapRetrieve(ctx.CompanyIntegration, obj, fields, ctx.RequestedSourceFields, !ctx.CurrentCursor);
         const filter = this.SoapWatermarkFilter(obj, ctx.WatermarkValue);
         const auth = await this.Authenticate(ctx.CompanyIntegration, ctx.ContextUser);
         const url = this.GetSoapURL(ctx.CompanyIntegration, auth);
@@ -908,8 +955,11 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
         let overallStatus = '';
         let batches = 0;
         do {
-            const envelope = this.BuildRetrieveEnvelope(auth, objectType, properties, continueRequestID ? null : filter, continueRequestID);
-            const soapBody = await this.SendSoap(ctx.CompanyIntegration, auth, url, 'Retrieve', envelope, objectType);
+            const requestID: string | null = continueRequestID;
+            const soapBody: SFMCSoapBody = await this.RetrieveDroppingRefused(plan, properties => this.SendSoap(
+                ctx.CompanyIntegration, auth, url, 'Retrieve',
+                this.BuildRetrieveEnvelope(auth, objectType, properties, requestID ? null : filter, requestID), objectType,
+            ));
             for (const row of soapBody.Records) raws.push(row);
             overallStatus = soapBody.OverallStatus;
             continueRequestID = soapBody.RequestID;
@@ -917,10 +967,157 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
         } while (overallStatus === MORE_DATA_AVAILABLE && raws.length < batchLimit && batches < MAX_SOAP_BATCHES_PER_CALL);
 
         const hasMore = overallStatus === MORE_DATA_AVAILABLE;
-        return this.BuildFetchResult(obj, ctx.ObjectName, fields, raws, {
+        const result = this.BuildFetchResult(obj, ctx.ObjectName, fields, raws, {
             HasMore: hasMore,
             NextCursor: hasMore && continueRequestID ? continueRequestID : undefined,
-        });
+        }, raw => this.WithoutMappedOnly(raw, plan.MappedOnly));
+        if (plan.Warnings.length > 0) result.Warnings = plan.Warnings;
+        return result;
+    }
+
+    /** Identifies one object of one connection, for what this instance remembers between calls. */
+    private ObjectCacheKey(ci: MJCompanyIntegrationEntity, objectName: string): string {
+        return `${ci.ID}|${objectName.toLowerCase()}`;
+    }
+
+    /** Decides what one SOAP read asks for, which of it may be dropped, and leaves out what SFMC already refused. */
+    private PlanSoapRetrieve(
+        ci: MJCompanyIntegrationEntity,
+        obj: MJIntegrationObjectEntity,
+        fields: MJIntegrationObjectFieldEntity[],
+        requested: string[] | undefined,
+        warnSkipped: boolean,
+    ): SoapRetrievePlan {
+        const lower = (names: string[]): Set<string> => new Set(names.map(n => this.PropertyKey(n)));
+        const required = lower(this.ProtectedPropertiesFor(obj, fields));
+        const defaults = lower(this.RetrievePropertiesFor(obj, fields));
+        const wanted = this.RetrievePropertiesFor(obj, fields, requested);
+        const cacheKey = this.ObjectCacheKey(ci, obj.Name);
+        const rejected = this.rejectedProperties.get(cacheKey) ?? new Set<string>();
+        const skipped = wanted.filter(p => !required.has(this.PropertyKey(p)) && rejected.has(this.PropertyKey(p)));
+        const plan: SoapRetrievePlan = {
+            ObjectName: obj.Name,
+            CacheKey: cacheKey,
+            Properties: wanted.filter(p => !skipped.includes(p)),
+            Required: required,
+            MappedOnly: lower(wanted.filter(p => !defaults.has(this.PropertyKey(p)))),
+            Warnings: [],
+        };
+        // Once per read, on its first page, so a mapped field that stays empty is never silent.
+        const mapped = lower(requested ?? []);
+        const mappedSkipped = skipped.filter(p => mapped.has(this.PropertyKey(p)));
+        if (mappedSkipped.length > 0 && warnSkipped) plan.Warnings.push(this.RejectedPropertyWarning(obj.Name, mappedSkipped));
+        return plan;
+    }
+
+    /**
+     * Sends a `Retrieve`, dropping the optional properties SFMC refuses. SFMC rejects the WHOLE Retrieve
+     * for one property the object does not have, so a mapped or discovered name that is not retrievable
+     * must not stop the object from syncing. Every retry sends at least one property fewer, so this ends.
+     *
+     * A refusal that names a required property (declared field, key or watermark) is never repaired here:
+     * dropping it would change what the object syncs, or its record identity. When the reply blames the
+     * property list but names nothing we sent, the optional ones are left out for this call only, because
+     * nothing proves which one is at fault: first those that are merely mapped, then the rest. Every other
+     * failure (timeout, authentication, permission, server error) is passed on untouched: reading without
+     * the mapped fields would clear them and move the watermark past the records.
+     */
+    private async RetrieveDroppingRefused(
+        plan: SoapRetrievePlan,
+        send: (properties: string[]) => Promise<SFMCSoapBody>,
+    ): Promise<SFMCSoapBody> {
+        for (;;) {
+            try {
+                return await send(plan.Properties);
+            } catch (err) {
+                if (!(err instanceof SFMCRequestError)) throw err;
+                const optional = plan.Properties.filter(p => !plan.Required.has(this.PropertyKey(p)));
+                const refused = this.RefusedProperties(err.message, plan.Properties);
+                if (optional.length === 0 || refused.some(p => !optional.includes(p))) throw err;
+                let dropped = refused.length > 0 ? refused : optional;
+                if (refused.length > 0) {
+                    const rejected = this.rejectedProperties.get(plan.CacheKey) ?? new Set<string>();
+                    for (const p of refused) rejected.add(this.PropertyKey(p));
+                    this.rejectedProperties.set(plan.CacheKey, rejected);
+                    plan.Warnings.push(this.RejectedPropertyWarning(plan.ObjectName, refused));
+                } else {
+                    if (!this.IsPropertyListFailure(err)) throw err;
+                    const mapped = optional.filter(p => plan.MappedOnly.has(this.PropertyKey(p)));
+                    if (mapped.length > 0) dropped = mapped;
+                    plan.Warnings.push({
+                        Code: 'REQUESTED_PROPERTY_REJECTED',
+                        Message: `SFMC refused the Retrieve on "${plan.ObjectName}" without naming a property it was sent, so the read was retried without the optional field(s) ${dropped.join(', ')}. SFMC said: ${err.message}`,
+                        Data: { object: plan.ObjectName, properties: dropped },
+                    });
+                }
+                plan.Properties = plan.Properties.filter(p => !dropped.includes(p));
+            }
+        }
+    }
+
+    /**
+     * Whether SFMC says the request's property list is at fault. The message has to say that a property, column
+     * or field is invalid, unknown or not retrievable. A message that also speaks of a timeout, access or a
+     * server problem does not count, because the same request may then succeed later.
+     */
+    private IsPropertyListFailure(err: SFMCRequestError): boolean {
+        if (['RATE_LIMIT_EXCEEDED', 'NETWORK_TIMEOUT', 'CONFIGURATION_ERROR'].includes(err.SyncCode)) return false;
+        // What SFMC said, without this connector's own prefix, which contains the object name.
+        const reason = err.message.replace(/^SFMC (?:Retrieve .*? failed|SOAP Fault on .*? \[[^\]]*\]):/, '');
+        const transient = /time[\s-]*d?[\s-]*out|unauthori|authenticat|authoriz|permission|privilege|forbidden|access|token|credential|log[\s-]?in|server|internal|process|unexpected|unavailable|try again|deadlock|throttl|rate limit|too many/i;
+        if (transient.test(reason)) return false;
+        const noun = '(?:propert(?:y|ies)|columns?|fields?)(?:\\(s\\))?';
+        const bad = '(?:invalid|unknown|unrecogni[sz]ed|unsupported|non-?retrievable)';
+        const badNoun = new RegExp(`\\b${bad}\\s+(?:(?:request(?:ed)?|retrieve)\\s+)?${noun}(?![\\w-])`, 'i');
+        const nounIsBad = new RegExp(`\\b${noun}(?![\\w-])(?:[^.;]|\\.(?=\\S))*?\\b(?:(?:is|are)\\s+${bad}|(?:not|cannot|can't)\\s+(?:be\\s+)?(?:retriev|found|exist|match|valid|supported|recogni[sz]ed))`, 'i');
+        return badNoun.test(reason) || nounIsBad.test(reason);
+    }
+
+    private RejectedPropertyWarning(objectName: string, properties: string[]): FetchWarning {
+        return {
+            Code: 'REQUESTED_PROPERTY_REJECTED',
+            Message: `SFMC does not accept field(s) ${properties.join(', ')} as Retrieve properties on "${objectName}"; the read continued without requesting them.`,
+            Data: { object: objectName, properties },
+        };
+    }
+
+    /**
+     * The sent properties a refusal names. SFMC answers with a comma-separated list, and a name may itself
+     * contain spaces, so each entry must equal a sent name in full: `First Name` never matches `Name`.
+     * Line breaks inside an entry count as spaces, or as separators when every line is a sent name.
+     */
+    private RefusedProperties(message: string, sent: string[]): string[] {
+        const named = /Request\s+Property\(s\)\s+([\s\S]+?)\s+do\s+not\s+match/i.exec(message)?.[1];
+        if (!named) return [];
+        const byKey = new Map(sent.map(p => [this.PropertyKey(p), p]));
+        const refused = new Set<string>();
+        for (const entry of named.split(',')) {
+            const whole = byKey.get(this.PropertyKey(entry));
+            const lines = entry.split(/[\r\n]+/).map(l => this.PropertyKey(l)).filter(l => l.length > 0).map(l => byKey.get(l));
+            for (const name of whole ? [whole] : lines.includes(undefined) ? [] : lines) if (name) refused.add(name);
+        }
+        return [...refused];
+    }
+
+    /** The case- and spacing-insensitive identity of a property name. */
+    private PropertyKey(name: string): string {
+        return name.trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    /**
+     * The record as it would look with no field mapping, for the fallback identity hash. A property we
+     * asked for only because it is mapped comes and goes with the mapping; hashing it would give the same
+     * row a new ExternalID each time the mapping changes. A name the record also carries in its own
+     * Name/Value container arrives either way, so it stays.
+     */
+    private WithoutMappedOnly(raw: Record<string, unknown>, mappedOnly: Set<string>): Record<string, unknown> {
+        if (mappedOnly.size === 0) return raw;
+        const own = new Set(HOIST_CONTAINERS.flatMap(([container, item]) =>
+            this.NameValueItems(raw[container], item).map(pair => this.PropertyKey(pair.Name))));
+        return Object.fromEntries(Object.entries(raw).filter(([name]) => {
+            const key = this.PropertyKey(name);
+            return !mappedOnly.has(key) || own.has(key);
+        }));
     }
 
     /**
@@ -998,42 +1195,189 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
      * OWN columns (discovered at runtime, because every SFMC Data Extension is customer-defined).
      * The resulting record carries those columns verbatim, so a tenant column that exists in NO declared
      * metadata still reaches `ExternalRecord.Fields` and the framework's custom-column capture.
+     *
+     * `ctx.RequestedSourceFields` never changes the request: every column the DE has is asked for already, and a
+     * name it does not have would fail the whole Retrieve. The mapped names decide whether the read may go on
+     * without the live column list, and each row also carries them ({@link WithColumnSpellings}). `obj` is the
+     * saved object, or null before schema sync.
      */
-    private async FetchDataExtensionRows(ctx: FetchContext, dataExtensionKey: string): Promise<FetchBatchResult> {
-        const columns = await this.EnumerateDataExtensionColumns(ctx.CompanyIntegration, dataExtensionKey, ctx.ContextUser);
-        if (columns.length === 0) {
-            return { Records: [], HasMore: false, Warnings: [{
-                Code: 'DE_COLUMNS_UNKNOWN',
-                Message: `"${ctx.ObjectName}": no DataExtensionField columns could be enumerated for Data Extension "${dataExtensionKey}", and the SOAP Retrieve of a Data Extension REQUIRES an explicit Properties list — skipping rather than issuing an invalid request.`,
-                Data: { object: ctx.ObjectName, dataExtensionKey },
-            }] };
-        }
+    private async FetchDataExtensionRows(ctx: FetchContext, dataExtensionKey: string, obj: MJIntegrationObjectEntity | null): Promise<FetchBatchResult> {
+        const requested = ctx.RequestedSourceFields ?? [];
+        this.mappedFields.set(this.ObjectCacheKey(ctx.CompanyIntegration, ctx.ObjectName), requested);
+        const de = await this.ResolveDataExtension(ctx.CompanyIntegration, ctx.ContextUser, ctx.ObjectName, dataExtensionKey, obj, requested);
+        if (de.Properties.length === 0) return { Records: [], HasMore: false, Warnings: de.Warnings };
         const auth = await this.Authenticate(ctx.CompanyIntegration, ctx.ContextUser);
         const url = this.GetSoapURL(ctx.CompanyIntegration, auth);
         const objectType = ctx.ObjectName;
         const batchLimit = ctx.BatchSize && ctx.BatchSize > 0 ? ctx.BatchSize : SOAP_BATCH_SIZE;
-        const properties = columns.map(c => c.Name);
-        const pkNames = columns.filter(c => c.IsPrimaryKey).map(c => c.Name);
+        const filter = obj ? this.SoapWatermarkFilter(obj, ctx.WatermarkValue) : null;
 
         const raws: Record<string, unknown>[] = [];
         let continueRequestID: string | null = ctx.CurrentCursor ?? null;
         let overallStatus = '';
         let batches = 0;
         do {
-            const envelope = this.BuildRetrieveEnvelope(auth, objectType, properties, null, continueRequestID);
+            const envelope = this.BuildRetrieveEnvelope(auth, objectType, de.Properties, continueRequestID ? null : filter, continueRequestID);
             const soapBody = await this.SendSoap(ctx.CompanyIntegration, auth, url, 'Retrieve', envelope, objectType);
-            for (const row of soapBody.Records) raws.push(row);
+            for (const row of soapBody.Records) raws.push(this.DataExtensionRow(row, de.PrimaryKey));
             overallStatus = soapBody.OverallStatus;
             continueRequestID = soapBody.RequestID;
             batches++;
         } while (overallStatus === MORE_DATA_AVAILABLE && raws.length < batchLimit && batches < MAX_SOAP_BATCHES_PER_CALL);
 
         const hasMore = overallStatus === MORE_DATA_AVAILABLE;
+        const watermark = obj ? this.ComputeWatermark(obj, raws) : undefined;
+        const records = raws.map(r => this.BuildRecord(r, ctx.ObjectName, de.PrimaryKey, this.RowIdentityBasis(r, de.IdentityColumns)));
+        this.AssertDistinctIdentities(ctx, raws, records, de.PrimaryKey, hasMore);
         return {
-            Records: raws.map(r => this.BuildRecord(r, ctx.ObjectName, pkNames)),
+            Records: records.map(r => this.WithColumnSpellings(r, [...de.SavedNames, ...requested])),
             HasMore: hasMore,
             NextCursor: hasMore && continueRequestID ? continueRequestID : undefined,
+            ...(watermark ? { NewWatermarkValue: watermark } : {}),
+            ...(de.Warnings.length > 0 ? { Warnings: de.Warnings } : {}),
         };
+    }
+
+    /**
+     * The columns and key a Data Extension read uses. The columns are always the live ones, so one added
+     * since the last schema sync is read too; the saved fields stand in when the live list is unavailable.
+     *
+     * The key of a SAVED Data Extension stays the saved one, because existing records are matched on it.
+     * If the live columns no longer include it the read is refused: quietly switching to another identity
+     * would duplicate every row. It is returned in the live columns' spelling, which is the one the rows use.
+     *
+     * `IdentityColumns` (normalized names) are what identifies a row without a key: the columns that are both
+     * saved and live, so a column added to the Data Extension does not give every existing row a new
+     * ExternalID before schema sync has saved it.
+     *
+     * When SFMC fails to list the live columns, the saved ones only stand in if they include every mapped column.
+     * Otherwise the failure is thrown: reading on would clear the mapped column in every record.
+     */
+    private async ResolveDataExtension(
+        ci: MJCompanyIntegrationEntity,
+        contextUser: UserInfo,
+        objectName: string,
+        dataExtensionKey: string,
+        obj: MJIntegrationObjectEntity | null,
+        requested: string[],
+    ): Promise<{ Properties: string[]; PrimaryKey: string[]; IdentityColumns: Set<string>; SavedNames: string[]; Warnings: FetchWarning[] }> {
+        const saved = obj ? this.GetCachedFields(obj.ID) : [];
+        const SavedNames = saved.map(f => f.Name);
+        const savedNames = new Set(SavedNames.map(name => this.PropertyKey(name)));
+        const live = await this.ReadDataExtensionColumns(ci, dataExtensionKey, contextUser).catch((err: unknown) => {
+            if (requested.some(name => name.trim() !== '' && !savedNames.has(this.PropertyKey(name)))) throw err;
+            return [];
+        });
+        if (live.length === 0) {
+            const outcome = saved.length > 0
+                ? 'the read used the columns saved by the last schema sync, so newer columns are missing.'
+                : 'the SOAP Retrieve of a Data Extension REQUIRES an explicit Properties list — skipping rather than issuing an invalid request.';
+            return {
+                Properties: SavedNames,
+                PrimaryKey: this.PrimaryKeyFieldNames(saved),
+                IdentityColumns: savedNames,
+                SavedNames,
+                Warnings: [{
+                    Code: 'DE_COLUMNS_UNKNOWN',
+                    Message: `"${objectName}": no DataExtensionField columns could be enumerated for Data Extension "${dataExtensionKey}"; ${outcome}`,
+                    Data: { object: objectName, dataExtensionKey },
+                }],
+            };
+        }
+        const liveNames = new Map(live.map(c => [this.PropertyKey(c.Name), c.Name]));
+        const livePK = live.filter(c => c.IsPrimaryKey).map(c => c.Name);
+        if (saved.length === 0) return { Properties: [...liveNames.values()], PrimaryKey: livePK, IdentityColumns: new Set(liveNames.keys()), SavedNames, Warnings: [] };
+
+        const savedPK = this.PrimaryKeyFieldNames(saved);
+        const lost = savedPK.filter(name => !liveNames.has(this.PropertyKey(name)));
+        if (lost.length > 0) {
+            throw new Error(`"${objectName}": key column(s) ${lost.join(', ')} no longer exist in Data Extension "${dataExtensionKey}". Refresh the integration schema before syncing it again.`);
+        }
+        return {
+            Properties: [...liveNames.values()],
+            PrimaryKey: savedPK.map(name => liveNames.get(this.PropertyKey(name)) ?? name),
+            IdentityColumns: new Set([...liveNames.keys()].filter(key => savedNames.has(key))),
+            SavedNames,
+            Warnings: [],
+        };
+    }
+
+    /**
+     * What identifies a Data Extension row that has no key: its identity columns as one flat object. The order
+     * SFMC lists columns in, and the envelope around them, play no part.
+     */
+    private RowIdentityBasis(raw: Record<string, unknown>, columns: Set<string>): Record<string, unknown> {
+        return Object.fromEntries([...this.RowValues(raw)].filter(([name]) => columns.has(name)));
+    }
+
+    /**
+     * A Data Extension row with every column on its root. A column wins over a member of the SOAP envelope with
+     * the same name: `CustomerKey` there is the key of the Data Extension, the same in every row, while a column
+     * called `CustomerKey` is this row's own value. A key is only ever taken from the columns, so a row that comes
+     * without its key column is never identified by the envelope. The `Properties` container itself is kept.
+     */
+    private DataExtensionRow(raw: Record<string, unknown>, primaryKey: string[]): Record<string, unknown> {
+        const columns = this.RowColumns(raw);
+        if (columns.length === 0) return raw;
+        const values = this.RowValues(raw);
+        const key = primaryKey.map((name): [string, unknown] => [name, values.get(this.PropertyKey(name)) ?? null]);
+        return { ...raw, ...Object.fromEntries([...columns, ...key]), Properties: raw.Properties };
+    }
+
+    /** A Data Extension row's columns as SFMC spells them, from the `Properties` container they arrive in. */
+    private RowColumns(raw: Record<string, unknown>): Array<[name: string, value: unknown]> {
+        return this.NameValueCandidates(raw.Properties, 'Property').flatMap((item): Array<[string, unknown]> => {
+            const name = this.IsRecord(item) ? this.ScalarString(item.Name) : null;
+            return name && this.IsRecord(item) ? [[name, item.Value ?? null]] : [];
+        });
+    }
+
+    /**
+     * The record with each column also under the spelling of a saved field or mapping. The engine looks a mapping's
+     * source field up exactly, so `iata-code` would miss the `IATA-Code` SFMC returns and clear the destination.
+     * Columns that differ only in case or spacing and hold different values are left alone: picking one would be
+     * a guess. Runs after the identity is computed, which therefore never depends on a mapping.
+     */
+    private WithColumnSpellings(record: ExternalRecord, names: string[]): ExternalRecord {
+        const columns = this.RowColumns(record.Fields).map(([name]) => name);
+        const named: Record<string, unknown> = {};
+        for (const name of names.map(n => n.trim())) {
+            if (columns.includes(name)) continue;
+            const values = columns.filter(c => this.PropertyKey(c) === this.PropertyKey(name)).map(c => record.Fields[c]);
+            if (values.length > 0 && values.every(v => Object.is(v, values[0]))) named[name] = values[0];
+        }
+        return Object.keys(named).length > 0 ? { ...record, Fields: { ...record.Fields, ...named } } : record;
+    }
+
+    /** A Data Extension row's column values by normalized name. */
+    private RowValues(raw: Record<string, unknown>): Map<string, unknown> {
+        const values = new Map(this.RowColumns(raw).map(([name, value]) => [this.PropertyKey(name), value]));
+        if (values.size > 0) return values;
+        return new Map(Object.entries(raw).map(([name, value]) => [this.PropertyKey(name), value ?? null]));
+    }
+
+    /**
+     * Refuses a Data Extension read in which two different rows got the same hash identity, which happens when
+     * they differ only in a column that is not part of it. The engine would write one over the other. Rows that
+     * are equal in every column cannot be told apart and are let through. All pages of one read are compared.
+     */
+    private AssertDistinctIdentities(ctx: FetchContext, raws: Record<string, unknown>[], records: ExternalRecord[], primaryKey: string[], hasMore: boolean): void {
+        const cacheKey = this.ObjectCacheKey(ctx.CompanyIntegration, ctx.ObjectName);
+        const seen = (ctx.CurrentCursor ? this.keylessRows.get(cacheKey) : undefined) ?? new Map<string, string>();
+        records.forEach((record, i) => {
+            if (this.HasFullKey(raws[i], primaryKey)) return;
+            const digest = computeContentHash({ ...raws[i], Properties: Object.fromEntries(this.RowValues(raws[i])) });
+            if ((seen.get(record.ExternalID) ?? digest) !== digest) {
+                this.keylessRows.delete(cacheKey);
+                throw new Error(
+                    `"${ctx.ObjectName}": two different rows have the same identity, because they have no primary key value and differ only in columns the last schema sync did not save. ` +
+                    `Reading on would write one over the other. Declare a primary key on the Data Extension, or refresh the integration schema, before syncing it again.`,
+                );
+            }
+            seen.set(record.ExternalID, digest);
+        });
+        if (hasMore && seen.size > 0) this.keylessRows.set(cacheKey, seen);
+        else this.keylessRows.delete(cacheKey);
     }
 
     /**
@@ -1047,10 +1391,11 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
         fields: MJIntegrationObjectFieldEntity[],
         raws: Record<string, unknown>[],
         pagination: { HasMore: boolean; NextPage?: number; NextCursor?: string },
+        identityBasis: (raw: Record<string, unknown>) => Record<string, unknown> = raw => raw,
     ): FetchBatchResult {
         const pkNames = this.PrimaryKeyFieldNames(fields);
         const result: FetchBatchResult = {
-            Records: raws.map(r => this.BuildRecord(r, objectName, pkNames)),
+            Records: raws.map(r => this.BuildRecord(r, objectName, pkNames, identityBasis(r))),
             HasMore: pagination.HasMore,
         };
         if (pagination.NextPage !== undefined) result.NextPage = pagination.NextPage;
@@ -1076,7 +1421,13 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
             : this.GetRestRecord(ci, contextUser, obj, fields, ctx.ExternalID);
     }
 
-    /** SOAP get-one: `Retrieve` filtered to the declared PK component(s). */
+    /**
+     * SOAP get-one: a `Retrieve` filtered on the first primary-key component, then an exact match on all of them.
+     * It asks for the same properties as a full read, because the engine compares the result field by field with
+     * what that read returned. A push may run on an instance that has not read anything yet and so knows no mapping;
+     * the saved Discovered and Custom fields are therefore always asked for. Returns null when no row matches
+     * exactly: any other row is another record.
+     */
     private async GetSoapRecord(
         ci: MJCompanyIntegrationEntity,
         contextUser: UserInfo,
@@ -1084,23 +1435,43 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
         fields: MJIntegrationObjectFieldEntity[],
         externalID: string,
     ): Promise<ExternalRecord | null> {
-        const pkNames = this.PrimaryKeyFieldNames(fields);
+        const savedKey = this.PrimaryKeyFieldNames(fields);
         const parts = String(externalID).split('|');
-        if (pkNames.length === 0 || parts.length !== pkNames.length) {
+        if (savedKey.length === 0 || parts.length !== savedKey.length) {
             throw new Error(
                 `GetRecord for "${obj.Name}": external ID "${externalID}" does not match the declared primary key ` +
-                `(${pkNames.join(', ') || 'none declared'}).`,
+                `(${savedKey.join(', ') || 'none declared'}).`,
             );
         }
         const auth = await this.Authenticate(ci, contextUser);
+        const url = this.GetSoapURL(ci, auth);
         const objectType = this.SoapObjectTypeFor(obj);
-        const envelope = this.BuildRetrieveEnvelope(
-            auth, objectType, this.RetrievePropertiesFor(obj, fields),
-            { Property: pkNames[0], Operator: 'equals', Value: parts[0] }, null,
-        );
-        const body = await this.SendSoap(ci, auth, this.GetSoapURL(ci, auth), 'Retrieve', envelope, objectType);
-        const match = body.Records.find(r => pkNames.every((n, i) => this.ScalarString(r[n]) === parts[i])) ?? body.Records[0];
-        return match ? this.BuildRecord(match, obj.Name, pkNames) : null;
+        const deKey = this.DataExtensionKeyFromObjectName(ci, obj.Name);
+        const mapped = this.mappedFields.get(this.ObjectCacheKey(ci, obj.Name)) ?? [];
+        const de = deKey ? await this.ResolveDataExtension(ci, contextUser, obj.Name, deKey, obj, mapped) : null;
+        const pkNames = de?.PrimaryKey ?? savedKey;
+        const added = fields.filter(f => f.MetadataSource === 'Discovered' || f.MetadataSource === 'Custom').map(f => f.Name);
+        const plan = de ? null : this.PlanSoapRetrieve(ci, obj, fields, [...mapped, ...added], false);
+        const filter = { Property: pkNames[0], Operator: 'equals', Value: parts[0] };
+
+        let requestID: string | null = null;
+        for (let batch = 0; batch < MAX_SOAP_BATCHES_PER_CALL; batch++) {
+            const current: string | null = requestID;
+            const send = (properties: string[]): Promise<SFMCSoapBody> => this.SendSoap(
+                ci, auth, url, 'Retrieve',
+                this.BuildRetrieveEnvelope(auth, objectType, properties, current ? null : filter, current), objectType,
+            );
+            const body: SFMCSoapBody = plan ? await this.RetrieveDroppingRefused(plan, send) : await send(de?.Properties ?? []);
+            const rows = de ? body.Records.map(r => this.DataExtensionRow(r, pkNames)) : body.Records;
+            const match = rows.find(r => this.HasFullKey(r, pkNames) && pkNames.every((n, i) => serializeKeyValue(r[n]) === parts[i]));
+            if (match) {
+                const record = this.BuildRecord(match, obj.Name, pkNames);
+                return de ? this.WithColumnSpellings(record, [...de.SavedNames, ...mapped]) : record;
+            }
+            if (body.OverallStatus !== MORE_DATA_AVAILABLE || !body.RequestID) return null;
+            requestID = body.RequestID;
+        }
+        throw new Error(`GetRecord for "${obj.Name}": "${externalID}" was not among the first ${MAX_SOAP_BATCHES_PER_CALL} batches of rows sharing its first key component.`);
     }
 
     /** REST get-one: the declared update path (or `APIPath/{id}`) with the id substituted, via GET. */
@@ -1420,36 +1791,36 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * SOAP `Retrieve` helper used by the DISCOVERY paths: walks continuations to exhaustion and returns
-     * `[]` on ANY failure. Discovery must degrade, never explode — a connection with no credential must
-     * still return its full DECLARED catalog.
+     * {@link RetrieveAll} for the DISCOVERY paths: returns `[]` on ANY failure. Discovery must degrade,
+     * never explode — a connection with no credential must still return its full DECLARED catalog.
      */
-    private async RetrieveAllSafely(
+    private async RetrieveAllSafely(...args: Parameters<SFMCConnector['RetrieveAll']>): Promise<Record<string, unknown>[]> {
+        return this.RetrieveAll(...args).catch(() => []);
+    }
+
+    /** SOAP `Retrieve` helper that walks continuations to exhaustion. Throws on any failure. */
+    private async RetrieveAll(
         ci: MJCompanyIntegrationEntity,
         contextUser: UserInfo,
         objectType: string,
         properties: string[],
         filter: { Property: string; Operator: string; Value: string } | null = null,
     ): Promise<Record<string, unknown>[]> {
-        try {
-            const auth = await this.Authenticate(ci, contextUser);
-            const url = this.GetSoapURL(ci, auth);
-            const out: Record<string, unknown>[] = [];
-            let continueRequestID: string | null = null;
-            let overallStatus = '';
-            let batches = 0;
-            do {
-                const envelope = this.BuildRetrieveEnvelope(auth, objectType, properties, continueRequestID ? null : filter, continueRequestID);
-                const body = await this.SendSoap(ci, auth, url, 'Retrieve', envelope, objectType);
-                for (const row of body.Records) out.push(row);
-                overallStatus = body.OverallStatus;
-                continueRequestID = body.RequestID;
-                batches++;
-            } while (overallStatus === MORE_DATA_AVAILABLE && batches < MAX_SOAP_BATCHES_PER_CALL);
-            return out;
-        } catch {
-            return [];
-        }
+        const auth = await this.Authenticate(ci, contextUser);
+        const url = this.GetSoapURL(ci, auth);
+        const out: Record<string, unknown>[] = [];
+        let continueRequestID: string | null = null;
+        let overallStatus = '';
+        let batches = 0;
+        do {
+            const envelope = this.BuildRetrieveEnvelope(auth, objectType, properties, continueRequestID ? null : filter, continueRequestID);
+            const body = await this.SendSoap(ci, auth, url, 'Retrieve', envelope, objectType);
+            for (const row of body.Records) out.push(row);
+            overallStatus = body.OverallStatus;
+            continueRequestID = body.RequestID;
+            batches++;
+        } while (overallStatus === MORE_DATA_AVAILABLE && batches < MAX_SOAP_BATCHES_PER_CALL);
+        return out;
     }
 
     // ── SOAP response parsing ────────────────────────────────────────────────────────────────────
@@ -1529,9 +1900,7 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
      */
     private NodeToRecord(node: XmlNode): Record<string, unknown> {
         const record = this.NodeToObject(node);
-        this.HoistNameValuePairs(record, 'Properties', 'Property');
-        this.HoistNameValuePairs(record, 'Attributes', 'Attribute');
-        this.HoistNameValuePairs(record, 'Keys', 'Key');
+        for (const [container, item] of HOIST_CONTAINERS) this.HoistNameValuePairs(record, container, item);
         return record;
     }
 
@@ -1960,26 +2329,73 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
     /**
      * The `<Properties>` list a SOAP `Retrieve` must carry (the API rejects a Retrieve without one).
      *
-     * Built from the object's DECLARED fields, minus the complex (`json`-typed) members — the partnerAPI
-     * rejects a Retrieve that asks for a non-scalar property, so requesting them would fail the whole
-     * batch rather than return a little more data. An explicit `Configuration.retrieveProperties` on the
-     * IO overrides the derivation entirely, which is the metadata escape hatch for an object whose
-     * retrievable set diverges from its declared set.
+     * It starts with {@link ProtectedPropertiesFor}. The rest is OPTIONAL: {@link RetrieveDroppingRefused} drops
+     * what SFMC refuses. It is made of the fields added to the catalog since (`MetadataSource` Discovered or
+     * Custom), then `requested`, the engine's mapped source fields. A discovered field was seen in a
+     * RESPONSE, which does not make it a property the API accepts in a request: Subscriber's `First Name`
+     * profile attribute arrives inside `Attributes` and fails the Retrieve when asked for by name.
+     *
+     * `requested` only ever ADDS. Narrowing to it would lose the key, the watermark and everything that
+     * flows into CustomOverflow. A known field that is missing from the list was left out on purpose
+     * (json-typed, omitted by an override, or marked `notRetrievable`), so mapping it does not add it.
      */
     public RetrievePropertiesFor(
         obj: MJIntegrationObjectEntity,
         fields: MJIntegrationObjectFieldEntity[],
         requested?: string[],
     ): string[] {
-        const override = this.ReadIOConfigRecord(obj, 'retrieveProperties');
-        const declaredOverride = Array.isArray(override?.properties)
-            ? override.properties.filter((p): p is string => typeof p === 'string')
-            : null;
-        const base = declaredOverride ?? fields.filter(f => (f.Type ?? '').toLowerCase() !== 'json').map(f => f.Name);
-        if (!requested || requested.length === 0) return base;
-        const wanted = new Set(requested.map(r => r.toLowerCase()));
-        const narrowed = base.filter(n => wanted.has(n.toLowerCase()));
-        return narrowed.length > 0 ? narrowed : base;
+        const { Properties: override, NotRetrievable: excluded } = this.RetrieveOverrideFor(obj);
+        const isAdded = (f: MJIntegrationObjectFieldEntity): boolean => f.MetadataSource === 'Discovered' || f.MetadataSource === 'Custom';
+        const isJson = (f: MJIntegrationObjectFieldEntity): boolean => (f.Type ?? '').toLowerCase() === 'json';
+        const added = override ? [] : fields.filter(isAdded).map(f => f.Name);
+        const json = fields.filter(isJson).map(f => f.Name);
+        const declared = fields.filter(f => !isAdded(f)).map(f => f.Name);
+        const defaults = this.UniqueProperties(this.ProtectedPropertiesFor(obj, fields), added, [...excluded, ...json]);
+        return this.UniqueProperties(defaults, requested ?? [], [...excluded, ...json, ...declared]);
+    }
+
+    /**
+     * The properties every Retrieve of this object must send, whatever is mapped: its DECLARED fields minus
+     * the complex (`json`-typed) members, which the partnerAPI refuses to return, plus the primary key and
+     * the incremental watermark. A refusal of one of these fails the read.
+     *
+     * `Configuration.retrieveProperties` on the IO is the metadata escape hatch for an object whose
+     * retrievable set diverges from its declared set:
+     *  - `properties` replaces the declared fields. The key and the watermark are still added, because
+     *    losing them would silently change record identity or stop incremental sync.
+     *  - `notRetrievable` lists properties never to request, and is the only way to leave out the key or
+     *    the watermark. Without its key an object uses the content-hash identity of {@link BuildRecord}.
+     */
+    public ProtectedPropertiesFor(obj: MJIntegrationObjectEntity, fields: MJIntegrationObjectFieldEntity[]): string[] {
+        const { Properties: override, NotRetrievable: excluded } = this.RetrieveOverrideFor(obj);
+        const declared = override ?? fields
+            .filter(f => (f.Type ?? '').toLowerCase() !== 'json' && f.MetadataSource !== 'Discovered' && f.MetadataSource !== 'Custom')
+            .map(f => f.Name);
+        const watermark = obj.SupportsIncrementalSync ? obj.IncrementalWatermarkField ?? '' : '';
+        const list = this.UniqueProperties([...declared, ...this.PrimaryKeyFieldNames(fields), watermark], [], []);
+        const banned = new Set(excluded.map(n => this.PropertyKey(n)));
+        return list.filter(name => !banned.has(this.PropertyKey(name)));
+    }
+
+    /** `Configuration.retrieveProperties`: the property list that replaces the declared one, and the names never to send. */
+    private RetrieveOverrideFor(obj: MJIntegrationObjectEntity): { Properties: string[] | null; NotRetrievable: string[] } {
+        const config = this.ReadIOConfigRecord(obj, 'retrieveProperties');
+        const strings = (value: unknown): string[] | null =>
+            Array.isArray(value) ? value.filter((p): p is string => typeof p === 'string') : null;
+        return { Properties: strings(config?.properties), NotRetrievable: strings(config?.notRetrievable) ?? [] };
+    }
+
+    /** `base`, then each of `extra` not in `leftOut`: trimmed, without blanks, the first spelling of a name winning. */
+    private UniqueProperties(base: string[], extra: string[], leftOut: string[]): string[] {
+        const out = new Map<string, string>();
+        const add = (name: string): void => {
+            const key = this.PropertyKey(name);
+            if (key.length > 0 && !out.has(key)) out.set(key, name.trim());
+        };
+        base.forEach(add);
+        const banned = new Set(leftOut.map(n => this.PropertyKey(n)));
+        extra.filter(name => !banned.has(this.PropertyKey(name))).forEach(add);
+        return [...out.values()];
     }
 
     /** Declared PK components in Sequence order (empty when the object declares none). */
@@ -2045,19 +2461,31 @@ export class SFMCConnector extends BaseRESTIntegrationConnector {
      * of the record. That hash is stable across passes for unchanged content and is NEVER derived from a
      * volatile field, so a re-sync matches rather than duplicating. A single empty PK column is stamped
      * with the same value so the row remains storable.
+     *
+     * `identityBasis` is what the fallback hash covers: the whole record unless the caller leaves out
+     * columns whose presence depends on the request (see {@link WithoutMappedOnly}).
      */
-    public BuildRecord(raw: Record<string, unknown>, objectType: string, pkFieldNames: string[]): ExternalRecord {
-        const allPkPresent = pkFieldNames.length > 0
-            && pkFieldNames.every(name => raw[name] != null && serializeKeyValue(raw[name]).length > 0);
+    public BuildRecord(
+        raw: Record<string, unknown>,
+        objectType: string,
+        pkFieldNames: string[],
+        identityBasis: Record<string, unknown> = raw,
+    ): ExternalRecord {
+        const allPkPresent = this.HasFullKey(raw, pkFieldNames);
         const resolvedID = allPkPresent
             ? pkFieldNames.map(name => serializeKeyValue(raw[name])).join('|')
-            : computeContentHash(raw);
+            : computeContentHash(identityBasis);
         let fields = raw;
         if (!allPkPresent && pkFieldNames.length === 1
             && (raw[pkFieldNames[0]] == null || serializeKeyValue(raw[pkFieldNames[0]]).length === 0)) {
             fields = { ...raw, [pkFieldNames[0]]: resolvedID };
         }
         return { ExternalID: resolvedID, ObjectType: objectType, Fields: fields };
+    }
+
+    /** Whether a record has a value for every primary-key component. False when there is no key. */
+    private HasFullKey(raw: Record<string, unknown>, pkFieldNames: string[]): boolean {
+        return pkFieldNames.length > 0 && pkFieldNames.every(name => raw[name] != null && serializeKeyValue(raw[name]).length > 0);
     }
 
     /** Injects the write target's identity under the declared PK when the caller did not supply it. */
