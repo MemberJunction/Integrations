@@ -29,6 +29,13 @@
       "description": "Optional brand name. Sent as the text of the <Brand> element; may be left empty.",
       "isSecret": false,
       "order": 3
+    },
+    "EncryptionKey": {
+      "type": "string",
+      "title": "Encryption Key",
+      "description": "Optional 48-character hexadecimal TripleDES encryption key. Required only for Informz brands configured with AAPI payload encryption and compression.",
+      "isSecret": true,
+      "order": 4
     }
   },
   "required": ["Username", "Password", "BrandID"]
