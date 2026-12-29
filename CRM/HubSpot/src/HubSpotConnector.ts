@@ -91,6 +91,12 @@ interface HubSpotNonCRMObjectConfig {
      */
     searchQueryParams?: readonly string[];
     /**
+     * Top-level response key wrapping a single-record GET response when the endpoint does not
+     * return the record flat (e.g. `'list'` for `GET /crm/v3/lists/{listId}` which returns
+     * `ListFetchResponse` `{ list: { listId, name, ... } }`).
+     */
+    singleRecordKey?: string;
+    /**
      * For parameterized endpoints (apiPath contains {placeholder}):
      * the name of the parent NON_CRM_OBJECTS entry whose records provide
      * the substitution values. The placeholder in apiPath is replaced with
@@ -1244,7 +1250,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'ticket_pipeline_stages', label: 'Ticket Pipeline Stages', description: 'Stages within ticket pipelines', apiPath: '/crm/v3/pipelines/tickets/{pipelineId}/stages', write: true, incremental: false, pkField: 'id', parentObject: 'ticket_pipelines' },
         // Lists v3 — The legacy v1 Contact Lists API sunsets April 30, 2026.
         // This connector correctly uses the v3 endpoint which is the migration target.
-        { name: 'lists', label: 'Lists', description: 'Contact and company lists', apiPath: '/crm/v3/lists', write: true, incremental: true, pkField: 'listId' },
+        { name: 'lists', label: 'Lists', description: 'Contact and company lists', apiPath: '/crm/v3/lists', write: true, incremental: true, pkField: 'listId', singleRecordKey: 'list' },
         // List memberships — parameterized; fan-out across all lists
         { name: 'list_memberships', label: 'List Memberships', description: 'Records belonging to a list', apiPath: '/crm/v3/lists/{listId}/memberships', write: true, incremental: false, pkField: 'recordId', parentObject: 'lists' },
         { name: 'list_folders', label: 'List Folders', description: 'Organizational folders for lists', apiPath: '/crm/v3/lists/folders', write: true, incremental: false, pkField: 'id' },
@@ -1858,7 +1864,25 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             );
         }
 
-        return this.NonCRMRawToExternalRecord(response.Body, ctx.ObjectName, objConfig.pkField);
+        let rawRecord: Record<string, unknown> = response.Body;
+        if (objConfig.singleRecordKey) {
+            const unwrapped = response.Body[objConfig.singleRecordKey];
+            if (!this.IsPlainObject(unwrapped)) {
+                throw new Error(
+                    `[HubSpot] GetRecord on ${ctx.ObjectName} returned HTTP ${response.Status} without expected '${objConfig.singleRecordKey}' object (keys: ${Object.keys(response.Body).join(', ') || 'none'})`
+                );
+            }
+            rawRecord = unwrapped;
+        }
+
+        const record = this.NonCRMRawToExternalRecord(rawRecord, ctx.ObjectName, objConfig.pkField);
+        if (record.ExternalID === '') {
+            const expectedField = objConfig.pkField === 'id' ? `an 'id'` : `a '${objConfig.pkField}' or 'id'`;
+            throw new Error(
+                `[HubSpot] GetRecord on ${ctx.ObjectName} returned HTTP ${response.Status} without ${expectedField} value (keys: ${Object.keys(rawRecord).join(', ') || 'none'})`
+            );
+        }
+        return record;
     }
 
     /**
@@ -2223,11 +2247,6 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             ctx.Filter
         );
 
-        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
-        const contextUser = ctx.ContextUser as UserInfo;
-        const auth = await this.Authenticate(companyIntegration, contextUser);
-        const headers = this.BuildHeaders(auth);
-
         const pageSize = ctx.PageSize != null && ctx.PageSize > 0 ? ctx.PageSize : 100;
         const reservedParams = objConfig.incrementalParam === 'startIndex'
             ? new Set(['startIndex', 'count'])
@@ -2235,10 +2254,20 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const queryParams: Array<[string, string]> = [];
         if (ctx.Filter) {
             for (const [key, value] of Object.entries(ctx.Filter)) {
-                if (consumedKeys.has(key) || reservedParams.has(key) || value == null || value === '') continue;
+                if (consumedKeys.has(key) || reservedParams.has(key)) continue;
+                if (value == null || String(value).trim() === '') {
+                    throw new Error(
+                        `[HubSpot] ListRecords on ${ctx.ObjectName} cannot filter by '${key}' with a blank value`
+                    );
+                }
                 queryParams.push([key, String(value)]);
             }
         }
+
+        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
+        const contextUser = ctx.ContextUser as UserInfo;
+        const auth = await this.Authenticate(companyIntegration, contextUser);
+        const headers = this.BuildHeaders(auth);
 
         const page = await this.FetchNonCRMPage(
             auth,
@@ -2276,11 +2305,6 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             ctx.Filters
         );
 
-        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
-        const contextUser = ctx.ContextUser as UserInfo;
-        const auth = await this.Authenticate(companyIntegration, contextUser);
-        const headers = this.BuildHeaders(auth);
-
         const pageSize = ctx.PageSize != null && ctx.PageSize > 0 ? ctx.PageSize : 100;
         const page = Math.max(1, ctx.Page ?? 1);
         const allowedServerParams = new Set(objConfig.searchQueryParams ?? []);
@@ -2289,12 +2313,23 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
 
         for (const [key, value] of Object.entries(ctx.Filters ?? {})) {
             if (consumedKeys.has(key)) continue;
+            if (value == null || String(value).trim() === '') {
+                throw new Error(
+                    `[HubSpot] SearchRecords on ${ctx.ObjectName} cannot filter by '${key}' with a blank value`
+                );
+            }
+            const stringValue = String(value);
             if (allowedServerParams.has(key)) {
-                if (value !== '') serverParams.push([key, value]);
+                serverParams.push([key, stringValue]);
             } else {
-                clientFilters.push([key, value]);
+                clientFilters.push([key, stringValue]);
             }
         }
+
+        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
+        const contextUser = ctx.ContextUser as UserInfo;
+        const auth = await this.Authenticate(companyIntegration, contextUser);
+        const headers = this.BuildHeaders(auth);
 
         if (clientFilters.length === 0) {
             if (objConfig.incrementalParam === 'startIndex') {
@@ -2435,13 +2470,13 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const consumedKeys = new Set<string>();
         const resolved = apiPath.replace(/\{([^}]+)\}/g, (_match, paramName: string) => {
             const val = params?.[paramName];
-            if (val == null || val === '') {
+            if (val == null || String(val).trim() === '') {
                 throw new Error(
                     `[HubSpot] ${operation} on ${objectName} requires path parameter '${paramName}' for endpoint '${apiPath}'`
                 );
             }
             consumedKeys.add(paramName);
-            return encodeURIComponent(val);
+            return encodeURIComponent(String(val));
         });
         return { Path: resolved, ConsumedKeys: consumedKeys };
     }
@@ -2476,7 +2511,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         objectName: string,
         pkField: string
     ): ExternalRecord {
-        const id = String(raw[pkField] ?? raw['id'] ?? '');
+        const id = this.ExtractNonCRMExternalID(raw, pkField);
         const properties = this.IsPlainObject(raw['properties']) ? raw['properties'] : undefined;
         const fields: Record<string, unknown> = properties ? { ...raw, ...properties } : { ...raw };
         const updatedAt = raw['updatedAt'];
@@ -2491,6 +2526,18 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             Fields: fields,
             ...(modifiedAt ? { ModifiedAt: modifiedAt } : {}),
         };
+    }
+
+    /**
+     * Resolves a non-CRM record's ExternalID from `pkField` (falling back to `'id'`),
+     * accepting only non-blank strings or finite numbers.
+     */
+    private ExtractNonCRMExternalID(raw: Record<string, unknown>, pkField: string): string {
+        for (const candidate of [raw[pkField], raw['id']]) {
+            if (typeof candidate === 'string' && candidate.trim() !== '') return candidate;
+            if (typeof candidate === 'number' && Number.isFinite(candidate)) return String(candidate);
+        }
+        return '';
     }
 
     /** Validates a CRUD response and throws on non-2xx status. */

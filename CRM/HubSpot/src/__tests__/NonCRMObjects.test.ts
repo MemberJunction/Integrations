@@ -225,6 +225,21 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
         expect(result.Records[0].Fields['email']).toBe('alice@example.com');
     });
 
+    it('rejects a blank email filter in ListRecords instead of dropping it and returning all owners', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            jsonResponse(200, { results: [OWNER_1, OWNER_2] })
+        );
+
+        const connector = new HubSpotConnector();
+        await expect(
+            connector.ListRecords(listCtx('owners', { Filter: { email: '' } }))
+        ).rejects.toThrow(/owners.*email|email.*owners/i);
+        await expect(
+            connector.ListRecords(listCtx('owners', { Filter: { email: '   ' } }))
+        ).rejects.toThrow(/owners.*email|email.*owners/i);
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
     it.each([401, 403, 404, 500])('throws loudly on HTTP %i when listing owners instead of returning an empty list', async status => {
         const urls: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -248,7 +263,7 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
         await expect(connector.ListRecords(listCtx('owners'))).rejects.toThrow(/owners/i);
     });
 
-    it('routes other non-CRM objects through their declared apiPath and pkField', async () => {
+    it('routes other non-CRM objects through their declared apiPath and non-id pkField', async () => {
         const urls: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
             const url = String(input);
@@ -257,8 +272,22 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
             if (path === '/crm/v3/pipelines/deals') {
                 return jsonResponse(200, { results: [{ id: 'default', label: 'Sales Pipeline', displayOrder: 0 }] });
             }
-            if (path === '/crm/v3/lists') {
-                return jsonResponse(200, { results: [{ listId: '77', name: 'VIP Contacts' }] });
+            if (path === '/events/v3/event-definitions') {
+                return jsonResponse(200, {
+                    results: [{
+                        id: 'evt-99',
+                        name: 'pe12345_cart_abandoned',
+                        fullyQualifiedName: 'pe12345_cart_abandoned',
+                        label: 'Cart Abandoned',
+                        primaryObject: 'CONTACT',
+                    }],
+                });
+            }
+            if (path === '/crm/v3/lists/77/memberships') {
+                return jsonResponse(200, {
+                    results: [{ recordId: '50123', membershipTimestamp: '2026-01-15T10:00:00.000Z' }],
+                    total: 1,
+                });
             }
             return jsonResponse(404, { message: `unexpected ${path}` });
         });
@@ -271,16 +300,34 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
             Fields: { id: 'default', label: 'Sales Pipeline', displayOrder: 0 },
         });
 
-        const lists = await connector.ListRecords(listCtx('lists'));
-        expect(lists.Records[0]).toMatchObject({
-            ExternalID: '77',
-            ObjectType: 'lists',
-            Fields: { listId: '77', name: 'VIP Contacts' },
+        // event_definitions uses GET /events/v3/event-definitions?limit=... returning { results: [...] }
+        // with pkField: 'name' (must take precedence over the record's numeric/string 'id').
+        const eventDefs = await connector.ListRecords(listCtx('event_definitions'));
+        expect(eventDefs.Records[0]).toMatchObject({
+            ExternalID: 'pe12345_cart_abandoned',
+            ObjectType: 'event_definitions',
+            Fields: {
+                id: 'evt-99',
+                name: 'pe12345_cart_abandoned',
+                label: 'Cart Abandoned',
+            },
+        });
+
+        // list_memberships uses GET /crm/v3/lists/{listId}/memberships?limit=... returning { results: [...] }
+        // with pkField: 'recordId' and no 'id' field at all.
+        const memberships = await connector.ListRecords(listCtx('list_memberships', {
+            Filter: { listId: '77' },
+        }));
+        expect(memberships.Records[0]).toMatchObject({
+            ExternalID: '50123',
+            ObjectType: 'list_memberships',
+            Fields: { recordId: '50123', membershipTimestamp: '2026-01-15T10:00:00.000Z' },
         });
 
         expect(urls).toEqual([
             'https://api.hubapi.com/crm/v3/pipelines/deals?limit=100',
-            'https://api.hubapi.com/crm/v3/lists?limit=100',
+            'https://api.hubapi.com/events/v3/event-definitions?limit=100',
+            'https://api.hubapi.com/crm/v3/lists/77/memberships?limit=100',
         ]);
     });
 
@@ -407,6 +454,65 @@ describe('HubSpotConnector GetRecord for owners and non-CRM objects (#524)', () 
         expect(urls).toEqual(['https://api.hubapi.com/crm/v3/owners/101']);
     });
 
+    it('unwraps the { list: { ... } } ListFetchResponse envelope for GetRecord on lists', async () => {
+        const urls: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            urls.push(String(input));
+            return jsonResponse(200, {
+                list: {
+                    listId: '611',
+                    listVersion: 1,
+                    name: 'VIP Contacts',
+                    objectTypeId: '0-1',
+                    processingStatus: 'COMPLETE',
+                    processingType: 'DYNAMIC',
+                    updatedAt: '2026-02-10T08:30:00.000Z',
+                },
+            });
+        });
+
+        const connector = new HubSpotConnector();
+        const list = await connector.GetRecord(getCtx('lists', '611'));
+
+        expect(urls).toEqual(['https://api.hubapi.com/crm/v3/lists/611']);
+        expect(list).not.toBeNull();
+        expect(list!.ExternalID).toBe('611');
+        expect(list!.ObjectType).toBe('lists');
+        expect(list!.Fields).toMatchObject({
+            listId: '611',
+            name: 'VIP Contacts',
+            objectTypeId: '0-1',
+            processingType: 'DYNAMIC',
+        });
+        expect(list!.Fields['list']).toBeUndefined();
+        expect(list!.ModifiedAt).toEqual(new Date('2026-02-10T08:30:00.000Z'));
+    });
+
+    it('throws loudly when a non-CRM GetRecord response has no pkField/id identity (such as an unknown wrapper)', async () => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            jsonResponse(200, { folder: { id: '42', name: 'Sales Lists' } })
+        );
+
+        const connector = new HubSpotConnector();
+        await expect(connector.GetRecord(getCtx('list_folders', '42'))).rejects.toThrow(
+            /list_folders.*id|id.*list_folders/i
+        );
+    });
+
+    it('throws loudly when GetRecord on lists receives a response missing the list envelope or listId', async () => {
+        const connector = new HubSpotConnector();
+
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+            jsonResponse(200, { unexpected: { listId: '611' } })
+        );
+        await expect(connector.GetRecord(getCtx('lists', '611'))).rejects.toThrow(/lists.*list/i);
+
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+            jsonResponse(200, { list: { name: 'Missing ID' } })
+        );
+        await expect(connector.GetRecord(getCtx('lists', '611'))).rejects.toThrow(/lists.*listId/i);
+    });
+
     it('routes GetRecord for other non-CRM objects through apiPath and rejects unresolved placeholders', async () => {
         const urls: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -470,6 +576,24 @@ describe('HubSpotConnector SearchRecords for owners and non-CRM objects (#524)',
         expect(result.Records[0].ExternalID).toBe('103');
         expect(result.Records[0].Fields['email']).toBe('carol@example.com');
         expect(result.HasMore).toBe(false);
+    });
+
+    it('rejects a blank email filter in SearchRecords instead of returning the unfiltered owner list', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            jsonResponse(200, { results: [OWNER_1, OWNER_2, OWNER_3] })
+        );
+
+        const connector = new HubSpotConnector();
+        await expect(
+            connector.SearchRecords(searchCtx('owners', { email: '' }))
+        ).rejects.toThrow(/owners.*email|email.*owners/i);
+        await expect(
+            connector.SearchRecords(searchCtx('owners', { email: '   ' }))
+        ).rejects.toThrow(/owners.*email|email.*owners/i);
+        await expect(
+            connector.SearchRecords(searchCtx('owners', { firstName: '' }))
+        ).rejects.toThrow(/owners.*firstName|firstName.*owners/i);
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it('throws loudly on HTTP 403 for SearchRecords on owners', async () => {
