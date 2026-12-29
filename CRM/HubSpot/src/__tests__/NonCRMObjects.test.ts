@@ -255,6 +255,74 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
         expect(fetchSpy).not.toHaveBeenCalled();
     });
 
+    it('rejects undeclared filter keys on non-CRM objects without searchQueryParams and directs caller to SearchRecords', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            jsonResponse(200, { results: [{ id: 'default', label: 'Sales Pipeline' }] })
+        );
+
+        const connector = new HubSpotConnector();
+        await expect(
+            connector.ListRecords(listCtx('deal_pipelines', { Filter: { label: 'Renewals' } }))
+        ).rejects.toThrow(/deal_pipelines.*label.*supported query filters: none.*SearchRecords/i);
+        await expect(
+            connector.ListRecords(listCtx('deal_pipeline_stages', { Filter: { pipelineId: 'default', label: 'Qualified' } }))
+        ).rejects.toThrow(/deal_pipeline_stages.*label.*supported query filters: none.*SearchRecords/i);
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('allows declared searchQueryParams on non-owners non-CRM objects in ListRecords and rejects undeclared keys', async () => {
+        const urls: string[] = [];
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            const url = String(input);
+            urls.push(url);
+            const parsed = new URL(url);
+            if (parsed.pathname === '/marketing/v3/forms') {
+                return jsonResponse(200, { results: [{ id: 'f1', name: 'Contact Us', archived: true }] });
+            }
+            if (parsed.pathname === '/cms/v3/blogs/posts') {
+                return jsonResponse(200, { results: [{ id: 'p1', name: 'Launch Post', slug: 'launch' }] });
+            }
+            if (parsed.pathname === '/scim/v2/Groups') {
+                return jsonResponse(200, { totalResults: 1, Resources: [{ id: 'g3', displayName: 'Support' }] });
+            }
+            return jsonResponse(404, { message: `unexpected ${url}` });
+        });
+
+        const connector = new HubSpotConnector();
+        const forms = await connector.ListRecords(listCtx('forms', {
+            Filter: { archived: 'true', formTypes: 'hubspot' },
+        }));
+        expect(forms.Records.map(r => r.ExternalID)).toEqual(['f1']);
+
+        const posts = await connector.ListRecords(listCtx('blog_posts', {
+            Filter: { updatedAfter: '2026-01-01T00:00:00Z', archived: 'false' },
+        }));
+        expect(posts.Records.map(r => r.ExternalID)).toEqual(['p1']);
+
+        const groups = await connector.ListRecords(listCtx('scim_groups', {
+            Filter: { filter: 'displayName eq "Support"' },
+        }));
+        expect(groups.Records.map(r => r.ExternalID)).toEqual(['g3']);
+
+        expect(urls).toEqual([
+            'https://api.hubapi.com/marketing/v3/forms?limit=100&archived=true&formTypes=hubspot',
+            'https://api.hubapi.com/cms/v3/blogs/posts?limit=100&updatedAfter=2026-01-01T00%3A00%3A00Z&archived=false',
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=1&count=100&filter=displayName%20eq%20%22Support%22',
+        ]);
+
+        const callCountAfterValid = fetchSpy.mock.calls.length;
+        await expect(
+            connector.ListRecords(listCtx('forms', { Filter: { name: 'Contact Us' } }))
+        ).rejects.toThrow(/forms.*name.*archived, formTypes.*SearchRecords/i);
+        await expect(
+            connector.ListRecords(listCtx('blog_posts', { Filter: { slug: 'launch' } }))
+        ).rejects.toThrow(/blog_posts.*slug.*SearchRecords/i);
+        await expect(
+            connector.ListRecords(listCtx('scim_groups', { Filter: { displayName: 'Support' } }))
+        ).rejects.toThrow(/scim_groups.*displayName.*filter.*SearchRecords/i);
+        expect(fetchSpy.mock.calls.length).toBe(callCountAfterValid);
+    });
+
     it.each([401, 403, 404, 500])('throws loudly on HTTP %i when listing owners instead of returning an empty list', async status => {
         const urls: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -779,6 +847,32 @@ describe('HubSpotConnector SearchRecords for owners and non-CRM objects (#524)',
             'https://api.hubapi.com/scim/v2/Groups?startIndex=3&count=2',
             'https://api.hubapi.com/scim/v2/Groups?startIndex=3&count=2',
         ]);
+    });
+
+    it('sends declared searchQueryParams server-side and filters remaining keys client-side on non-owners objects', async () => {
+        const urls: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            urls.push(String(input));
+            return jsonResponse(200, {
+                results: [
+                    { id: 'ml-1', slug: 'intro', organizerUserId: '42', name: 'Intro Call' },
+                    { id: 'ml-2', slug: 'demo', organizerUserId: '42', name: 'Product Demo' },
+                ],
+            });
+        });
+
+        const connector = new HubSpotConnector();
+        const result = await connector.SearchRecords(searchCtx('meeting_scheduler', {
+            organizerUserId: '42',
+            slug: 'demo',
+        }));
+
+        expect(urls).toEqual([
+            'https://api.hubapi.com/scheduler/v3/meetings/meeting-links?limit=100&organizerUserId=42',
+        ]);
+        expect(result.Records).toHaveLength(1);
+        expect(result.Records[0].ExternalID).toBe('ml-2');
+        expect(result.Records[0].Fields['slug']).toBe('demo');
     });
 });
 

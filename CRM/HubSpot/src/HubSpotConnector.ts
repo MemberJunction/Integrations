@@ -88,7 +88,8 @@ interface HubSpotNonCRMObjectConfig {
      * Query parameters natively supported for filtering GET requests to this endpoint
      * (e.g. `['email', 'archived']` for `/crm/v3/owners`). Used by SearchRecords to pass
      * supported filters server-side (filtering other keys client-side) and by ListRecords
-     * to reject undeclared filter keys instead of forwarding unsupported query parameters.
+     * as its filter allowlist (when omitted, no non-path filter keys are accepted in
+     * ListRecords and callers are directed to SearchRecords).
      */
     searchQueryParams?: readonly string[];
     /**
@@ -128,6 +129,13 @@ interface HubSpotPropertyDef {
 
 const HUBSPOT_API_BASE = 'https://api.hubapi.com';
 const DEFAULT_API_VERSION = 'v3';
+
+/** Standard date-range and archival filter query parameters supported across HubSpot CMS v3 list endpoints. */
+const CMS_STANDARD_FILTER_PARAMS = [
+    'createdAt', 'createdAfter', 'createdBefore',
+    'updatedAt', 'updatedAfter', 'updatedBefore',
+    'archived',
+] as const;
 
 /** Maximum retries for rate-limited or failed requests */
 const MAX_RETRIES = 5;
@@ -1251,24 +1259,24 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'ticket_pipeline_stages', label: 'Ticket Pipeline Stages', description: 'Stages within ticket pipelines', apiPath: '/crm/v3/pipelines/tickets/{pipelineId}/stages', write: true, incremental: false, pkField: 'id', parentObject: 'ticket_pipelines' },
         // Lists v3 — The legacy v1 Contact Lists API sunsets April 30, 2026.
         // This connector correctly uses the v3 endpoint which is the migration target.
-        { name: 'lists', label: 'Lists', description: 'Contact and company lists', apiPath: '/crm/v3/lists', write: true, incremental: true, pkField: 'listId', singleRecordKey: 'list' },
+        { name: 'lists', label: 'Lists', description: 'Contact and company lists', apiPath: '/crm/v3/lists', write: true, incremental: true, pkField: 'listId', singleRecordKey: 'list', searchQueryParams: ['listIds'] },
         // List memberships — parameterized; fan-out across all lists
         { name: 'list_memberships', label: 'List Memberships', description: 'Records belonging to a list', apiPath: '/crm/v3/lists/{listId}/memberships', write: true, incremental: false, pkField: 'recordId', parentObject: 'lists' },
-        { name: 'list_folders', label: 'List Folders', description: 'Organizational folders for lists', apiPath: '/crm/v3/lists/folders', write: true, incremental: false, pkField: 'id' },
+        { name: 'list_folders', label: 'List Folders', description: 'Organizational folders for lists', apiPath: '/crm/v3/lists/folders', write: true, incremental: false, pkField: 'id', searchQueryParams: ['folderId'] },
         // CRM Imports & Exports
         { name: 'crm_imports', label: 'CRM Imports', description: 'Import job history and status', apiPath: '/crm/v3/imports', write: false, incremental: true, pkField: 'id' },
         { name: 'crm_exports', label: 'CRM Exports', description: 'Export job history and status', apiPath: '/crm/v3/exports/export/async', write: false, incremental: false, pkField: 'id' },
 
         // ── Marketing ────────────────────────────────────────────────────
-        { name: 'marketing_emails', label: 'Marketing Emails', description: 'Marketing email campaigns', apiPath: '/marketing/v3/emails', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'campaigns', label: 'Campaigns', description: 'Marketing campaign tracking', apiPath: '/marketing/v3/campaigns', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'marketing_emails', label: 'Marketing Emails', description: 'Marketing email campaigns', apiPath: '/marketing/v3/emails', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: [...CMS_STANDARD_FILTER_PARAMS, 'type', 'isPublished', 'campaign'] },
+        { name: 'campaigns', label: 'Campaigns', description: 'Marketing campaign tracking', apiPath: '/marketing/v3/campaigns', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: ['name'] },
         // Forms v3 — DEVELOPER_PREVIEW status in HubSpot API catalog. Use for listing/reading;
         // creating forms programmatically may not be supported in all plans.
-        { name: 'forms', label: 'Forms', description: 'HubSpot forms for lead capture', apiPath: '/marketing/v3/forms', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'forms', label: 'Forms', description: 'HubSpot forms for lead capture', apiPath: '/marketing/v3/forms', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: ['archived', 'formTypes'] },
         // Form submissions — legacy v1 endpoint; parameterized (requires formGuid); falls back to DB fields
         { name: 'form_submissions', label: 'Form Submissions', description: 'Submitted form data across all forms', apiPath: '/form-integrations/v1/submissions/forms', write: false, incremental: true, pkField: 'submittedAt' },
         // Transactional email — v3 SMTP tokens for single-send (legacy Transactional Single Send)
-        { name: 'transactional_smtp_tokens', label: 'Transactional SMTP Tokens', description: 'SMTP API tokens for transactional email', apiPath: '/marketing/v3/transactional/smtp-tokens', write: true, incremental: false, pkField: 'id' },
+        { name: 'transactional_smtp_tokens', label: 'Transactional SMTP Tokens', description: 'SMTP API tokens for transactional email', apiPath: '/marketing/v3/transactional/smtp-tokens', write: true, incremental: false, pkField: 'id', searchQueryParams: ['campaignName', 'emailCampaignId'] },
         // Single-send v4 — separate from the v3 SMTP token endpoint; DEVELOPER_PREVIEW in catalog
         { name: 'single_send_v4', label: 'Single Send (v4)', description: 'Single-send transactional email via Marketing API v4', apiPath: '/marketing/v4/email/single-send', write: true, incremental: false, pkField: 'id' },
         // Ads
@@ -1276,19 +1284,19 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'ad_accounts', label: 'Ad Accounts', description: 'Connected advertising accounts', apiPath: '/marketing/v3/ads/accounts', write: false, incremental: false, pkField: 'id' },
 
         // ── CMS ──────────────────────────────────────────────────────────
-        { name: 'site_pages', label: 'Site Pages', description: 'CMS website pages', apiPath: '/cms/v3/pages/site-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'landing_pages', label: 'Landing Pages', description: 'CMS landing pages', apiPath: '/cms/v3/pages/landing-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'blog_posts', label: 'Blog Posts', description: 'CMS blog posts', apiPath: '/cms/v3/blogs/posts', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'blog_authors', label: 'Blog Authors', description: 'CMS blog author profiles', apiPath: '/cms/v3/blogs/authors', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'blog_tags', label: 'Blog Tags', description: 'CMS blog tag taxonomy', apiPath: '/cms/v3/blogs/tags', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'site_pages', label: 'Site Pages', description: 'CMS website pages', apiPath: '/cms/v3/pages/site-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'landing_pages', label: 'Landing Pages', description: 'CMS landing pages', apiPath: '/cms/v3/pages/landing-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'blog_posts', label: 'Blog Posts', description: 'CMS blog posts', apiPath: '/cms/v3/blogs/posts', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'blog_authors', label: 'Blog Authors', description: 'CMS blog author profiles', apiPath: '/cms/v3/blogs/authors', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'blog_tags', label: 'Blog Tags', description: 'CMS blog tag taxonomy', apiPath: '/cms/v3/blogs/tags', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
         { name: 'blog_settings', label: 'Blog Settings', description: 'CMS blog configuration', apiPath: '/cms/v3/blogs/settings', write: false, incremental: false, pkField: 'id' },
-        { name: 'domains', label: 'Domains', description: 'Connected domains', apiPath: '/cms/v3/domains', write: false, incremental: false, pkField: 'id' },
+        { name: 'domains', label: 'Domains', description: 'Connected domains', apiPath: '/cms/v3/domains', write: false, incremental: false, pkField: 'id', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
         { name: 'url_mappings', label: 'URL Mappings', description: 'CMS URL mapping rules', apiPath: '/cms/v3/url-redirects/mapping', write: true, incremental: false, pkField: 'id' },
-        { name: 'url_redirects', label: 'URL Redirects', description: 'URL redirect rules', apiPath: '/cms/v3/url-redirects', write: true, incremental: false, pkField: 'id' },
-        { name: 'site_search', label: 'Site Search', description: 'CMS site search index results', apiPath: '/cms/v3/site-search/search', write: false, incremental: false, pkField: 'id' },
+        { name: 'url_redirects', label: 'URL Redirects', description: 'URL redirect rules', apiPath: '/cms/v3/url-redirects', write: true, incremental: false, pkField: 'id', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'site_search', label: 'Site Search', description: 'CMS site search index results', apiPath: '/cms/v3/site-search/search', write: false, incremental: false, pkField: 'id', searchQueryParams: ['q', 'type', 'domain', 'pathPrefix', 'matchPrefix', 'language', 'groupId', 'tableId', 'hubdbQuery'] },
         { name: 'source_code', label: 'Source Code', description: 'CMS theme and template source files', apiPath: '/cms/v3/source-code/environment/published', write: true, incremental: false, pkField: 'path' },
         { name: 'media_bridge', label: 'Media Bridge', description: 'External media provider bridge objects', apiPath: '/cms/v3/media-bridge/objects', write: true, incremental: false, pkField: 'id' },
-        { name: 'hubdb_tables', label: 'HubDB Tables', description: 'HubDB structured data tables', apiPath: '/cms/v3/hubdb/tables', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'hubdb_tables', label: 'HubDB Tables', description: 'HubDB structured data tables', apiPath: '/cms/v3/hubdb/tables', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: [...CMS_STANDARD_FILTER_PARAMS, 'contentType'] },
         // HubDB rows — parameterized; fan-out across all HubDB tables
         { name: 'hubdb_rows', label: 'HubDB Rows', description: 'Row data within HubDB tables', apiPath: '/cms/v3/hubdb/tables/{tableIdOrName}/rows', write: true, incremental: false, pkField: 'id', parentObject: 'hubdb_tables' },
 
@@ -1296,11 +1304,11 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // v3/workflows is the standard listing endpoint
         { name: 'workflows', label: 'Workflows', description: 'Automation workflows', apiPath: '/automation/v3/workflows', write: false, incremental: false, pkField: 'id' },
         // v4/actions — custom coded actions (requires appId); falls back to DB fields
-        { name: 'custom_coded_actions', label: 'Custom Coded Actions', description: 'Developer-created workflow extension actions', apiPath: '/automation/v4/actions/{appId}', write: true, incremental: false, pkField: 'id' },
+        { name: 'custom_coded_actions', label: 'Custom Coded Actions', description: 'Developer-created workflow extension actions', apiPath: '/automation/v4/actions/{appId}', write: true, incremental: false, pkField: 'id', searchQueryParams: ['archived'] },
 
         // ── Events ───────────────────────────────────────────────────────
-        { name: 'behavioral_events', label: 'Behavioral Events', description: 'Custom behavioral event completions', apiPath: '/events/v3/events', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'occurredAfter' },
-        { name: 'event_definitions', label: 'Event Definitions', description: 'Custom event type definitions', apiPath: '/events/v3/event-definitions', write: true, incremental: false, pkField: 'name' },
+        { name: 'behavioral_events', label: 'Behavioral Events', description: 'Custom behavioral event completions', apiPath: '/events/v3/events', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'occurredAfter', searchQueryParams: ['eventType', 'objectType', 'objectId', 'occurredAfter', 'occurredBefore', 'id'] },
+        { name: 'event_definitions', label: 'Event Definitions', description: 'Custom event type definitions', apiPath: '/events/v3/event-definitions', write: true, incremental: false, pkField: 'name', searchQueryParams: ['searchString'] },
         // Event completions — parameterized; fan-out across all event definitions
         { name: 'event_completions', label: 'Event Completions', description: 'Completion records for a specific custom behavioral event type', apiPath: '/events/v3/event-definitions/{eventDefinitionName}/completions', write: false, incremental: true, pkField: 'id', parentObject: 'event_definitions' },
 
@@ -1311,27 +1319,27 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // ── Account & Settings ───────────────────────────────────────────
         { name: 'account_info', label: 'Account Info', description: 'HubSpot portal account details', apiPath: '/account-info/v3/details', write: false, incremental: false, pkField: 'portalId' },
         { name: 'api_usage', label: 'API Usage', description: 'Daily API usage statistics', apiPath: '/account-info/v3/api-usage/daily', write: false, incremental: true, pkField: 'date' },
-        { name: 'audit_logs', label: 'Audit Logs', description: 'Account activity audit trail', apiPath: '/account-info/v3/audit-logs/activity', write: false, incremental: true, pkField: 'id' },
+        { name: 'audit_logs', label: 'Audit Logs', description: 'Account activity audit trail', apiPath: '/account-info/v3/audit-logs/activity', write: false, incremental: true, pkField: 'id', searchQueryParams: ['actingUserId', 'occurredAfter', 'occurredBefore'] },
         { name: 'portal_users', label: 'Portal Users', description: 'HubSpot portal users and permissions', apiPath: '/settings/v3/users', write: true, incremental: false, pkField: 'id' },
         { name: 'user_roles', label: 'User Roles', description: 'Portal user role definitions', apiPath: '/settings/v3/users/roles', write: false, incremental: false, pkField: 'id' },
         { name: 'business_units', label: 'Business Units', description: 'Business unit partitions within a portal', apiPath: '/business-units/v3/business-units', write: false, incremental: false, pkField: 'id' },
         { name: 'currencies', label: 'Currencies', description: 'Exchange rate and currency settings', apiPath: '/settings/v3/currencies', write: true, incremental: false, pkField: 'currencyCode' },
-        { name: 'tax_rates', label: 'Tax Rates', description: 'Tax rate definitions', apiPath: '/tax-rates/v3/tax-rates', write: true, incremental: false, pkField: 'id' },
+        { name: 'tax_rates', label: 'Tax Rates', description: 'Tax rate definitions', apiPath: '/tax-rates/v3/tax-rates', write: true, incremental: false, pkField: 'id', searchQueryParams: ['active'] },
 
         // ── Communication Preferences ────────────────────────────────────
-        { name: 'subscription_definitions', label: 'Subscription Definitions', description: 'Email subscription types', apiPath: '/communication-preferences/v4/definitions', write: true, incremental: false, pkField: 'id' },
+        { name: 'subscription_definitions', label: 'Subscription Definitions', description: 'Email subscription types', apiPath: '/communication-preferences/v4/definitions', write: true, incremental: false, pkField: 'id', searchQueryParams: ['businessUnitId'] },
 
         // ── User Provisioning (SCIM) ─────────────────────────────────────
         // Requires Enterprise + SCIM scope. Standard SCIM 2.0 schema.
-        { name: 'scim_users', label: 'SCIM Users', description: 'User provisioning via SCIM 2.0', apiPath: '/scim/v2/Users', write: true, incremental: true, pkField: 'id', incrementalParam: 'startIndex' },
-        { name: 'scim_groups', label: 'SCIM Groups', description: 'Group provisioning via SCIM 2.0', apiPath: '/scim/v2/Groups', write: true, incremental: false, pkField: 'id', incrementalParam: 'startIndex' },
+        { name: 'scim_users', label: 'SCIM Users', description: 'User provisioning via SCIM 2.0', apiPath: '/scim/v2/Users', write: true, incremental: true, pkField: 'id', incrementalParam: 'startIndex', searchQueryParams: ['filter'] },
+        { name: 'scim_groups', label: 'SCIM Groups', description: 'Group provisioning via SCIM 2.0', apiPath: '/scim/v2/Groups', write: true, incremental: false, pkField: 'id', incrementalParam: 'startIndex', searchQueryParams: ['filter'] },
 
         // ── Conversations ────────────────────────────────────────────────
-        { name: 'conversation_inboxes', label: 'Conversation Inboxes', description: 'Conversations inbox definitions', apiPath: '/conversations/v3/conversations/inboxes', write: false, incremental: false, pkField: 'id' },
-        { name: 'conversation_threads', label: 'Conversation Threads', description: 'Conversations inbox threads', apiPath: '/conversations/v3/conversations/threads', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'conversation_inboxes', label: 'Conversation Inboxes', description: 'Conversations inbox definitions', apiPath: '/conversations/v3/conversations/inboxes', write: false, incremental: false, pkField: 'id', searchQueryParams: ['archived'] },
+        { name: 'conversation_threads', label: 'Conversation Threads', description: 'Conversations inbox threads', apiPath: '/conversations/v3/conversations/threads', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: ['associatedContactId', 'associatedTicketId', 'inboxId', 'threadStatus', 'latestMessageTimestampAfter', 'archived'] },
         // Conversation messages — parameterized; fan-out across threads. NOTE: can be very large
         // at scale (one fetch per thread). Consider disabling for high-volume portals.
-        { name: 'conversation_messages', label: 'Conversation Messages', description: 'Messages within conversation threads', apiPath: '/conversations/v3/conversations/threads/{threadId}/messages', write: false, incremental: false, pkField: 'id', parentObject: 'conversation_threads' },
+        { name: 'conversation_messages', label: 'Conversation Messages', description: 'Messages within conversation threads', apiPath: '/conversations/v3/conversations/threads/{threadId}/messages', write: false, incremental: false, pkField: 'id', parentObject: 'conversation_threads', searchQueryParams: ['archived'] },
         // Inbox channels — parameterized; fan-out across inboxes
         { name: 'conversation_inbox_channels', label: 'Conversation Inbox Channels', description: 'Communication channels attached to an inbox', apiPath: '/conversations/v3/conversations/inboxes/{inboxId}/channels', write: false, incremental: false, pkField: 'channelId', parentObject: 'conversation_inboxes' },
         // Custom channels (developer-registered channels)
@@ -1349,7 +1357,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'sequences', label: 'Sequences', description: 'Sales sequences and enrollment rules', apiPath: '/automation/v3/sequences', write: false, incremental: false, pkField: 'id' },
 
         // ── Scheduler ───────────────────────────────────────────────────
-        { name: 'meeting_scheduler', label: 'Meeting Scheduler', description: 'Meeting booking page configurations', apiPath: '/scheduler/v3/meetings/meeting-links', write: false, incremental: false, pkField: 'id' },
+        { name: 'meeting_scheduler', label: 'Meeting Scheduler', description: 'Meeting booking page configurations', apiPath: '/scheduler/v3/meetings/meeting-links', write: false, incremental: false, pkField: 'id', searchQueryParams: ['name', 'type', 'organizerUserId'] },
 
         // ── Analytics / Reporting (Legacy) ───────────────────────────────
         { name: 'email_campaigns_legacy', label: 'Email Campaigns (Legacy)', description: 'Email campaign tracking and analytics', apiPath: '/email/public/v1/campaigns', write: false, incremental: true, pkField: 'id' },
@@ -2235,8 +2243,8 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
 
     /**
      * Lists one page of records from a non-CRM HubSpot endpoint (e.g., GET /crm/v3/owners).
-     * Pages with `after` (or `startIndex`/`count` for SCIM), rejects undeclared filter keys
-     * on objects that specify `searchQueryParams`, and throws on any non-2xx response.
+     * Pages with `after` (or `startIndex`/`count` for SCIM), rejects filter keys not declared
+     * in `searchQueryParams` (treating an omitted list as empty), and throws on any non-2xx response.
      */
     private async ListNonCRMRecords(
         ctx: ListContext,
@@ -2253,14 +2261,14 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const reservedParams = objConfig.incrementalParam === 'startIndex'
             ? new Set(['startIndex', 'count'])
             : new Set(['limit', 'after']);
-        const declaredQueryParams = objConfig.searchQueryParams;
-        const allowedFilterParams = declaredQueryParams ? new Set(declaredQueryParams) : null;
+        const declaredQueryParams = objConfig.searchQueryParams ?? [];
+        const allowedFilterParams = new Set(declaredQueryParams);
         const queryParams: Array<[string, string]> = [];
         if (ctx.Filter) {
             for (const [key, value] of Object.entries(ctx.Filter)) {
                 if (consumedKeys.has(key) || reservedParams.has(key)) continue;
-                if (allowedFilterParams && !allowedFilterParams.has(key)) {
-                    const supported = declaredQueryParams && declaredQueryParams.length > 0
+                if (!allowedFilterParams.has(key)) {
+                    const supported = declaredQueryParams.length > 0
                         ? declaredQueryParams.join(', ')
                         : 'none';
                     throw new Error(
