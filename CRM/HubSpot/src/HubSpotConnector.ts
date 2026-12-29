@@ -66,6 +66,48 @@ interface HubSpotAuthContext extends RESTAuthContext {
     Config: HubSpotConnectionConfig;
 }
 
+/** Configuration for a HubSpot non-CRM endpoint that does not live under /crm/v3/objects. */
+interface HubSpotNonCRMObjectConfig {
+    name: string;
+    label: string;
+    description: string;
+    apiPath: string;
+    write: boolean;
+    incremental: boolean;
+    pkField: string;
+    incrementalParam?: string;
+    /**
+     * Server-side incremental sync query parameter name.
+     * When set and a watermark exists, appended as `&{param}={watermark}` to the request URL.
+     * This enables server-side date filtering, which is far more efficient than client-side.
+     * When set, client-side date filtering is skipped (server already filtered).
+     * Common values: 'updatedAfter' (CMS/Marketing/Files endpoints), 'occurredAfter' (Events).
+     */
+    serverIncrementalParam?: string;
+    /**
+     * Query parameters natively supported for filtering GET requests to this endpoint
+     * (e.g. `['email', 'archived']` for `/crm/v3/owners`). Used by SearchRecords to pass
+     * supported filters server-side (filtering other keys client-side) and by ListRecords
+     * as its filter allowlist (when omitted, no non-path filter keys are accepted in
+     * ListRecords and callers are directed to SearchRecords).
+     */
+    searchQueryParams?: readonly string[];
+    /**
+     * Top-level response key wrapping a single-record GET response when the endpoint does not
+     * return the record flat (e.g. `'list'` for `GET /crm/v3/lists/{listId}` which returns
+     * `ListFetchResponse` `{ list: { listId, name, ... } }`).
+     */
+    singleRecordKey?: string;
+    /**
+     * For parameterized endpoints (apiPath contains {placeholder}):
+     * the name of the parent NON_CRM_OBJECTS entry whose records provide
+     * the substitution values. The placeholder in apiPath is replaced with
+     * the parent record's pkField value. When undefined, the apiPath is
+     * used as-is (no placeholder substitution).
+     */
+    parentObject?: string;
+}
+
 /** HubSpot property definition (from /crm/v3/properties/{objectType}) */
 interface HubSpotPropertyDef {
     name: string;
@@ -87,6 +129,13 @@ interface HubSpotPropertyDef {
 
 const HUBSPOT_API_BASE = 'https://api.hubapi.com';
 const DEFAULT_API_VERSION = 'v3';
+
+/** Standard date-range and archival filter query parameters supported across HubSpot CMS v3 list endpoints. */
+const CMS_STANDARD_FILTER_PARAMS = [
+    'createdAt', 'createdAfter', 'createdBefore',
+    'updatedAt', 'updatedAfter', 'updatedBefore',
+    'archived',
+] as const;
 
 /** Maximum retries for rate-limited or failed requests */
 const MAX_RETRIES = 5;
@@ -1199,29 +1248,9 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * Fields cannot be discovered via /crm/v3/properties — discovered dynamically
      * by fetching one record and inferring fields from the response.
      */
-    private static readonly NON_CRM_OBJECTS: Array<{
-        name: string; label: string; description: string;
-        apiPath: string; write: boolean; incremental: boolean;
-        pkField: string; incrementalParam?: string;
-        /**
-         * Server-side incremental sync query parameter name.
-         * When set and a watermark exists, appended as `&{param}={watermark}` to the request URL.
-         * This enables server-side date filtering, which is far more efficient than client-side.
-         * When set, client-side date filtering is skipped (server already filtered).
-         * Common values: 'updatedAfter' (CMS/Marketing/Files endpoints), 'occurredAfter' (Events).
-         */
-        serverIncrementalParam?: string;
-        /**
-         * For parameterized endpoints (apiPath contains {placeholder}):
-         * the name of the parent NON_CRM_OBJECTS entry whose records provide
-         * the substitution values. The placeholder in apiPath is replaced with
-         * the parent record's pkField value. When undefined, the apiPath is
-         * used as-is (no placeholder substitution).
-         */
-        parentObject?: string;
-    }> = [
+    private static readonly NON_CRM_OBJECTS: readonly HubSpotNonCRMObjectConfig[] = [
         // ── CRM Config ───────────────────────────────────────────────────
-        { name: 'owners', label: 'Owners', description: 'HubSpot users who own records', apiPath: '/crm/v3/owners', write: false, incremental: true, pkField: 'id', incrementalParam: 'after' },
+        { name: 'owners', label: 'Owners', description: 'HubSpot users who own records', apiPath: '/crm/v3/owners', write: false, incremental: true, pkField: 'id', searchQueryParams: ['email', 'archived'] },
         { name: 'deal_pipelines', label: 'Deal Pipelines', description: 'Deal pipeline definitions and stages', apiPath: '/crm/v3/pipelines/deals', write: true, incremental: false, pkField: 'id' },
         { name: 'ticket_pipelines', label: 'Ticket Pipelines', description: 'Ticket pipeline definitions and stages', apiPath: '/crm/v3/pipelines/tickets', write: true, incremental: false, pkField: 'id' },
         { name: 'forecasts', label: 'Forecasts', description: 'CRM sales forecasts', apiPath: '/crm/v3/forecasts', write: false, incremental: false, pkField: 'id' },
@@ -1230,24 +1259,24 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'ticket_pipeline_stages', label: 'Ticket Pipeline Stages', description: 'Stages within ticket pipelines', apiPath: '/crm/v3/pipelines/tickets/{pipelineId}/stages', write: true, incremental: false, pkField: 'id', parentObject: 'ticket_pipelines' },
         // Lists v3 — The legacy v1 Contact Lists API sunsets April 30, 2026.
         // This connector correctly uses the v3 endpoint which is the migration target.
-        { name: 'lists', label: 'Lists', description: 'Contact and company lists', apiPath: '/crm/v3/lists', write: true, incremental: true, pkField: 'listId' },
+        { name: 'lists', label: 'Lists', description: 'Contact and company lists', apiPath: '/crm/v3/lists', write: true, incremental: true, pkField: 'listId', singleRecordKey: 'list', searchQueryParams: ['listIds'] },
         // List memberships — parameterized; fan-out across all lists
         { name: 'list_memberships', label: 'List Memberships', description: 'Records belonging to a list', apiPath: '/crm/v3/lists/{listId}/memberships', write: true, incremental: false, pkField: 'recordId', parentObject: 'lists' },
-        { name: 'list_folders', label: 'List Folders', description: 'Organizational folders for lists', apiPath: '/crm/v3/lists/folders', write: true, incremental: false, pkField: 'id' },
+        { name: 'list_folders', label: 'List Folders', description: 'Organizational folders for lists', apiPath: '/crm/v3/lists/folders', write: true, incremental: false, pkField: 'id', searchQueryParams: ['folderId'] },
         // CRM Imports & Exports
         { name: 'crm_imports', label: 'CRM Imports', description: 'Import job history and status', apiPath: '/crm/v3/imports', write: false, incremental: true, pkField: 'id' },
         { name: 'crm_exports', label: 'CRM Exports', description: 'Export job history and status', apiPath: '/crm/v3/exports/export/async', write: false, incremental: false, pkField: 'id' },
 
         // ── Marketing ────────────────────────────────────────────────────
-        { name: 'marketing_emails', label: 'Marketing Emails', description: 'Marketing email campaigns', apiPath: '/marketing/v3/emails', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'campaigns', label: 'Campaigns', description: 'Marketing campaign tracking', apiPath: '/marketing/v3/campaigns', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'marketing_emails', label: 'Marketing Emails', description: 'Marketing email campaigns', apiPath: '/marketing/v3/emails', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: [...CMS_STANDARD_FILTER_PARAMS, 'type', 'isPublished', 'campaign'] },
+        { name: 'campaigns', label: 'Campaigns', description: 'Marketing campaign tracking', apiPath: '/marketing/v3/campaigns', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: ['name'] },
         // Forms v3 — DEVELOPER_PREVIEW status in HubSpot API catalog. Use for listing/reading;
         // creating forms programmatically may not be supported in all plans.
-        { name: 'forms', label: 'Forms', description: 'HubSpot forms for lead capture', apiPath: '/marketing/v3/forms', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'forms', label: 'Forms', description: 'HubSpot forms for lead capture', apiPath: '/marketing/v3/forms', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: ['archived', 'formTypes'] },
         // Form submissions — legacy v1 endpoint; parameterized (requires formGuid); falls back to DB fields
         { name: 'form_submissions', label: 'Form Submissions', description: 'Submitted form data across all forms', apiPath: '/form-integrations/v1/submissions/forms', write: false, incremental: true, pkField: 'submittedAt' },
         // Transactional email — v3 SMTP tokens for single-send (legacy Transactional Single Send)
-        { name: 'transactional_smtp_tokens', label: 'Transactional SMTP Tokens', description: 'SMTP API tokens for transactional email', apiPath: '/marketing/v3/transactional/smtp-tokens', write: true, incremental: false, pkField: 'id' },
+        { name: 'transactional_smtp_tokens', label: 'Transactional SMTP Tokens', description: 'SMTP API tokens for transactional email', apiPath: '/marketing/v3/transactional/smtp-tokens', write: true, incremental: false, pkField: 'id', searchQueryParams: ['campaignName', 'emailCampaignId'] },
         // Single-send v4 — separate from the v3 SMTP token endpoint; DEVELOPER_PREVIEW in catalog
         { name: 'single_send_v4', label: 'Single Send (v4)', description: 'Single-send transactional email via Marketing API v4', apiPath: '/marketing/v4/email/single-send', write: true, incremental: false, pkField: 'id' },
         // Ads
@@ -1255,19 +1284,19 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'ad_accounts', label: 'Ad Accounts', description: 'Connected advertising accounts', apiPath: '/marketing/v3/ads/accounts', write: false, incremental: false, pkField: 'id' },
 
         // ── CMS ──────────────────────────────────────────────────────────
-        { name: 'site_pages', label: 'Site Pages', description: 'CMS website pages', apiPath: '/cms/v3/pages/site-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'landing_pages', label: 'Landing Pages', description: 'CMS landing pages', apiPath: '/cms/v3/pages/landing-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'blog_posts', label: 'Blog Posts', description: 'CMS blog posts', apiPath: '/cms/v3/blogs/posts', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'blog_authors', label: 'Blog Authors', description: 'CMS blog author profiles', apiPath: '/cms/v3/blogs/authors', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
-        { name: 'blog_tags', label: 'Blog Tags', description: 'CMS blog tag taxonomy', apiPath: '/cms/v3/blogs/tags', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'site_pages', label: 'Site Pages', description: 'CMS website pages', apiPath: '/cms/v3/pages/site-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'landing_pages', label: 'Landing Pages', description: 'CMS landing pages', apiPath: '/cms/v3/pages/landing-pages', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'blog_posts', label: 'Blog Posts', description: 'CMS blog posts', apiPath: '/cms/v3/blogs/posts', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'blog_authors', label: 'Blog Authors', description: 'CMS blog author profiles', apiPath: '/cms/v3/blogs/authors', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'blog_tags', label: 'Blog Tags', description: 'CMS blog tag taxonomy', apiPath: '/cms/v3/blogs/tags', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
         { name: 'blog_settings', label: 'Blog Settings', description: 'CMS blog configuration', apiPath: '/cms/v3/blogs/settings', write: false, incremental: false, pkField: 'id' },
-        { name: 'domains', label: 'Domains', description: 'Connected domains', apiPath: '/cms/v3/domains', write: false, incremental: false, pkField: 'id' },
+        { name: 'domains', label: 'Domains', description: 'Connected domains', apiPath: '/cms/v3/domains', write: false, incremental: false, pkField: 'id', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
         { name: 'url_mappings', label: 'URL Mappings', description: 'CMS URL mapping rules', apiPath: '/cms/v3/url-redirects/mapping', write: true, incremental: false, pkField: 'id' },
-        { name: 'url_redirects', label: 'URL Redirects', description: 'URL redirect rules', apiPath: '/cms/v3/url-redirects', write: true, incremental: false, pkField: 'id' },
-        { name: 'site_search', label: 'Site Search', description: 'CMS site search index results', apiPath: '/cms/v3/site-search/search', write: false, incremental: false, pkField: 'id' },
+        { name: 'url_redirects', label: 'URL Redirects', description: 'URL redirect rules', apiPath: '/cms/v3/url-redirects', write: true, incremental: false, pkField: 'id', searchQueryParams: CMS_STANDARD_FILTER_PARAMS },
+        { name: 'site_search', label: 'Site Search', description: 'CMS site search index results', apiPath: '/cms/v3/site-search/search', write: false, incremental: false, pkField: 'id', searchQueryParams: ['q', 'type', 'domain', 'pathPrefix', 'matchPrefix', 'language', 'groupId', 'tableId', 'hubdbQuery'] },
         { name: 'source_code', label: 'Source Code', description: 'CMS theme and template source files', apiPath: '/cms/v3/source-code/environment/published', write: true, incremental: false, pkField: 'path' },
         { name: 'media_bridge', label: 'Media Bridge', description: 'External media provider bridge objects', apiPath: '/cms/v3/media-bridge/objects', write: true, incremental: false, pkField: 'id' },
-        { name: 'hubdb_tables', label: 'HubDB Tables', description: 'HubDB structured data tables', apiPath: '/cms/v3/hubdb/tables', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'hubdb_tables', label: 'HubDB Tables', description: 'HubDB structured data tables', apiPath: '/cms/v3/hubdb/tables', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: [...CMS_STANDARD_FILTER_PARAMS, 'contentType'] },
         // HubDB rows — parameterized; fan-out across all HubDB tables
         { name: 'hubdb_rows', label: 'HubDB Rows', description: 'Row data within HubDB tables', apiPath: '/cms/v3/hubdb/tables/{tableIdOrName}/rows', write: true, incremental: false, pkField: 'id', parentObject: 'hubdb_tables' },
 
@@ -1275,11 +1304,11 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // v3/workflows is the standard listing endpoint
         { name: 'workflows', label: 'Workflows', description: 'Automation workflows', apiPath: '/automation/v3/workflows', write: false, incremental: false, pkField: 'id' },
         // v4/actions — custom coded actions (requires appId); falls back to DB fields
-        { name: 'custom_coded_actions', label: 'Custom Coded Actions', description: 'Developer-created workflow extension actions', apiPath: '/automation/v4/actions/{appId}', write: true, incremental: false, pkField: 'id' },
+        { name: 'custom_coded_actions', label: 'Custom Coded Actions', description: 'Developer-created workflow extension actions', apiPath: '/automation/v4/actions/{appId}', write: true, incremental: false, pkField: 'id', searchQueryParams: ['archived'] },
 
         // ── Events ───────────────────────────────────────────────────────
-        { name: 'behavioral_events', label: 'Behavioral Events', description: 'Custom behavioral event completions', apiPath: '/events/v3/events', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'occurredAfter' },
-        { name: 'event_definitions', label: 'Event Definitions', description: 'Custom event type definitions', apiPath: '/events/v3/event-definitions', write: true, incremental: false, pkField: 'name' },
+        { name: 'behavioral_events', label: 'Behavioral Events', description: 'Custom behavioral event completions', apiPath: '/events/v3/events', write: true, incremental: true, pkField: 'id', serverIncrementalParam: 'occurredAfter', searchQueryParams: ['eventType', 'objectType', 'objectId', 'occurredAfter', 'occurredBefore', 'id'] },
+        { name: 'event_definitions', label: 'Event Definitions', description: 'Custom event type definitions', apiPath: '/events/v3/event-definitions', write: true, incremental: false, pkField: 'name', searchQueryParams: ['searchString'] },
         // Event completions — parameterized; fan-out across all event definitions
         { name: 'event_completions', label: 'Event Completions', description: 'Completion records for a specific custom behavioral event type', apiPath: '/events/v3/event-definitions/{eventDefinitionName}/completions', write: false, incremental: true, pkField: 'id', parentObject: 'event_definitions' },
 
@@ -1290,27 +1319,27 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // ── Account & Settings ───────────────────────────────────────────
         { name: 'account_info', label: 'Account Info', description: 'HubSpot portal account details', apiPath: '/account-info/v3/details', write: false, incremental: false, pkField: 'portalId' },
         { name: 'api_usage', label: 'API Usage', description: 'Daily API usage statistics', apiPath: '/account-info/v3/api-usage/daily', write: false, incremental: true, pkField: 'date' },
-        { name: 'audit_logs', label: 'Audit Logs', description: 'Account activity audit trail', apiPath: '/account-info/v3/audit-logs/activity', write: false, incremental: true, pkField: 'id' },
+        { name: 'audit_logs', label: 'Audit Logs', description: 'Account activity audit trail', apiPath: '/account-info/v3/audit-logs/activity', write: false, incremental: true, pkField: 'id', searchQueryParams: ['actingUserId', 'occurredAfter', 'occurredBefore'] },
         { name: 'portal_users', label: 'Portal Users', description: 'HubSpot portal users and permissions', apiPath: '/settings/v3/users', write: true, incremental: false, pkField: 'id' },
         { name: 'user_roles', label: 'User Roles', description: 'Portal user role definitions', apiPath: '/settings/v3/users/roles', write: false, incremental: false, pkField: 'id' },
         { name: 'business_units', label: 'Business Units', description: 'Business unit partitions within a portal', apiPath: '/business-units/v3/business-units', write: false, incremental: false, pkField: 'id' },
         { name: 'currencies', label: 'Currencies', description: 'Exchange rate and currency settings', apiPath: '/settings/v3/currencies', write: true, incremental: false, pkField: 'currencyCode' },
-        { name: 'tax_rates', label: 'Tax Rates', description: 'Tax rate definitions', apiPath: '/tax-rates/v3/tax-rates', write: true, incremental: false, pkField: 'id' },
+        { name: 'tax_rates', label: 'Tax Rates', description: 'Tax rate definitions', apiPath: '/tax-rates/v3/tax-rates', write: true, incremental: false, pkField: 'id', searchQueryParams: ['active'] },
 
         // ── Communication Preferences ────────────────────────────────────
-        { name: 'subscription_definitions', label: 'Subscription Definitions', description: 'Email subscription types', apiPath: '/communication-preferences/v4/definitions', write: true, incremental: false, pkField: 'id' },
+        { name: 'subscription_definitions', label: 'Subscription Definitions', description: 'Email subscription types', apiPath: '/communication-preferences/v4/definitions', write: true, incremental: false, pkField: 'id', searchQueryParams: ['businessUnitId'] },
 
         // ── User Provisioning (SCIM) ─────────────────────────────────────
         // Requires Enterprise + SCIM scope. Standard SCIM 2.0 schema.
-        { name: 'scim_users', label: 'SCIM Users', description: 'User provisioning via SCIM 2.0', apiPath: '/scim/v2/Users', write: true, incremental: true, pkField: 'id', incrementalParam: 'startIndex' },
-        { name: 'scim_groups', label: 'SCIM Groups', description: 'Group provisioning via SCIM 2.0', apiPath: '/scim/v2/Groups', write: true, incremental: false, pkField: 'id' },
+        { name: 'scim_users', label: 'SCIM Users', description: 'User provisioning via SCIM 2.0', apiPath: '/scim/v2/Users', write: true, incremental: true, pkField: 'id', incrementalParam: 'startIndex', searchQueryParams: ['filter'] },
+        { name: 'scim_groups', label: 'SCIM Groups', description: 'Group provisioning via SCIM 2.0', apiPath: '/scim/v2/Groups', write: true, incremental: false, pkField: 'id', incrementalParam: 'startIndex', searchQueryParams: ['filter'] },
 
         // ── Conversations ────────────────────────────────────────────────
-        { name: 'conversation_inboxes', label: 'Conversation Inboxes', description: 'Conversations inbox definitions', apiPath: '/conversations/v3/conversations/inboxes', write: false, incremental: false, pkField: 'id' },
-        { name: 'conversation_threads', label: 'Conversation Threads', description: 'Conversations inbox threads', apiPath: '/conversations/v3/conversations/threads', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter' },
+        { name: 'conversation_inboxes', label: 'Conversation Inboxes', description: 'Conversations inbox definitions', apiPath: '/conversations/v3/conversations/inboxes', write: false, incremental: false, pkField: 'id', searchQueryParams: ['archived'] },
+        { name: 'conversation_threads', label: 'Conversation Threads', description: 'Conversations inbox threads', apiPath: '/conversations/v3/conversations/threads', write: false, incremental: true, pkField: 'id', serverIncrementalParam: 'updatedAfter', searchQueryParams: ['associatedContactId', 'associatedTicketId', 'inboxId', 'threadStatus', 'latestMessageTimestampAfter', 'archived'] },
         // Conversation messages — parameterized; fan-out across threads. NOTE: can be very large
         // at scale (one fetch per thread). Consider disabling for high-volume portals.
-        { name: 'conversation_messages', label: 'Conversation Messages', description: 'Messages within conversation threads', apiPath: '/conversations/v3/conversations/threads/{threadId}/messages', write: false, incremental: false, pkField: 'id', parentObject: 'conversation_threads' },
+        { name: 'conversation_messages', label: 'Conversation Messages', description: 'Messages within conversation threads', apiPath: '/conversations/v3/conversations/threads/{threadId}/messages', write: false, incremental: false, pkField: 'id', parentObject: 'conversation_threads', searchQueryParams: ['archived'] },
         // Inbox channels — parameterized; fan-out across inboxes
         { name: 'conversation_inbox_channels', label: 'Conversation Inbox Channels', description: 'Communication channels attached to an inbox', apiPath: '/conversations/v3/conversations/inboxes/{inboxId}/channels', write: false, incremental: false, pkField: 'channelId', parentObject: 'conversation_inboxes' },
         // Custom channels (developer-registered channels)
@@ -1328,7 +1357,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         { name: 'sequences', label: 'Sequences', description: 'Sales sequences and enrollment rules', apiPath: '/automation/v3/sequences', write: false, incremental: false, pkField: 'id' },
 
         // ── Scheduler ───────────────────────────────────────────────────
-        { name: 'meeting_scheduler', label: 'Meeting Scheduler', description: 'Meeting booking page configurations', apiPath: '/scheduler/v3/meetings/meeting-links', write: false, incremental: false, pkField: 'id' },
+        { name: 'meeting_scheduler', label: 'Meeting Scheduler', description: 'Meeting booking page configurations', apiPath: '/scheduler/v3/meetings/meeting-links', write: false, incremental: false, pkField: 'id', searchQueryParams: ['name', 'type', 'organizerUserId'] },
 
         // ── Analytics / Reporting (Legacy) ───────────────────────────────
         { name: 'email_campaigns_legacy', label: 'Email Campaigns (Legacy)', description: 'Email campaign tracking and analytics', apiPath: '/email/public/v1/campaigns', write: false, incremental: true, pkField: 'id' },
@@ -1482,7 +1511,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     /**
      * Finds the non-CRM object config by name.
      */
-    private GetNonCRMObject(objectName: string): typeof HubSpotConnector.NON_CRM_OBJECTS[number] | undefined {
+    private GetNonCRMObject(objectName: string): HubSpotNonCRMObjectConfig | undefined {
         return HubSpotConnector.NON_CRM_OBJECTS.find(o => o.name === objectName);
     }
 
@@ -1792,6 +1821,11 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * URL the rest is read by id, as in a pull. Returns null when the record no longer exists.
      */
     public override async GetRecord(ctx: GetRecordContext): Promise<ExternalRecord | null> {
+        const nonCrm = this.GetNonCRMObject(ctx.ObjectName);
+        if (nonCrm) {
+            return this.GetNonCRMRecord(ctx, nonCrm);
+        }
+
         const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
         const contextUser = ctx.ContextUser as UserInfo;
         const auth = await this.Authenticate(companyIntegration, contextUser);
@@ -1808,6 +1842,55 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         if (!raw) return null; // deleted between the two requests
         const record = this.RawToExternalRecord(raw, ctx.ObjectName);
         this.AliasRequestedFields(record.Fields, saved);
+        return record;
+    }
+
+    /**
+     * Retrieves a single record from a non-CRM HubSpot endpoint (e.g., GET /crm/v3/owners/{id}).
+     * Returns null on 404 and throws on all other non-2xx responses.
+     */
+    private async GetNonCRMRecord(
+        ctx: GetRecordContext,
+        objConfig: HubSpotNonCRMObjectConfig
+    ): Promise<ExternalRecord | null> {
+        if (!ctx.ExternalID || ctx.ExternalID.trim() === '') {
+            throw new Error(`[HubSpot] GetRecord on ${ctx.ObjectName} requires a non-empty ExternalID`);
+        }
+        const { Path: resolvedPath } = this.ResolveNonCRMPath(objConfig.apiPath, ctx.ObjectName, 'GetRecord');
+        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
+        const contextUser = ctx.ContextUser as UserInfo;
+        const auth = await this.Authenticate(companyIntegration, contextUser);
+        const headers = this.BuildHeaders(auth);
+        const url = `${HUBSPOT_API_BASE}${resolvedPath}/${encodeURIComponent(ctx.ExternalID)}`;
+
+        const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
+        if (response.Status === 404) return null;
+        this.ValidateCRUDResponse(response, 'GetRecord', ctx.ObjectName);
+
+        if (!this.IsPlainObject(response.Body) || Object.keys(response.Body).length === 0) {
+            throw new Error(
+                `[HubSpot] GetRecord on ${ctx.ObjectName} returned HTTP ${response.Status} with an empty or non-object body`
+            );
+        }
+
+        let rawRecord: Record<string, unknown> = response.Body;
+        if (objConfig.singleRecordKey) {
+            const unwrapped = response.Body[objConfig.singleRecordKey];
+            if (!this.IsPlainObject(unwrapped)) {
+                throw new Error(
+                    `[HubSpot] GetRecord on ${ctx.ObjectName} returned HTTP ${response.Status} without expected '${objConfig.singleRecordKey}' object (keys: ${Object.keys(response.Body).join(', ') || 'none'})`
+                );
+            }
+            rawRecord = unwrapped;
+        }
+
+        const record = this.NonCRMRawToExternalRecord(rawRecord, ctx.ObjectName, objConfig.pkField);
+        if (record.ExternalID === '') {
+            const expectedField = objConfig.pkField === 'id' ? `an 'id'` : `a '${objConfig.pkField}' or 'id'`;
+            throw new Error(
+                `[HubSpot] GetRecord on ${ctx.ObjectName} returned HTTP ${response.Status} without ${expectedField} value (keys: ${Object.keys(rawRecord).join(', ') || 'none'})`
+            );
+        }
         return record;
     }
 
@@ -2075,9 +2158,15 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
     }
 
     /**
-     * Searches HubSpot objects using the CRM search API.
+     * Searches HubSpot objects using the CRM search API, or routes non-CRM objects
+     * (such as `owners`) through their declared REST endpoint.
      */
     public override async SearchRecords(ctx: SearchContext): Promise<SearchResult> {
+        const nonCrm = this.GetNonCRMObject(ctx.ObjectName);
+        if (nonCrm) {
+            return this.SearchNonCRMRecords(ctx, nonCrm);
+        }
+
         const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
         const contextUser = ctx.ContextUser as UserInfo;
         const auth = await this.Authenticate(companyIntegration, contextUser);
@@ -2114,8 +2203,15 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
 
     /**
      * Lists records from a HubSpot object with cursor-based pagination.
+     * Non-CRM objects (such as `owners` at `/crm/v3/owners`) are routed through their
+     * declared `apiPath` instead of `/crm/v3/objects/{objectName}`.
      */
     public override async ListRecords(ctx: ListContext): Promise<ListResult> {
+        const nonCrm = this.GetNonCRMObject(ctx.ObjectName);
+        if (nonCrm) {
+            return this.ListNonCRMRecords(ctx, nonCrm);
+        }
+
         const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
         const contextUser = ctx.ContextUser as UserInfo;
         const auth = await this.Authenticate(companyIntegration, contextUser);
@@ -2145,6 +2241,274 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         };
     }
 
+    /**
+     * Lists one page of records from a non-CRM HubSpot endpoint (e.g., GET /crm/v3/owners).
+     * Pages with `after` (or `startIndex`/`count` for SCIM), rejects filter keys not declared
+     * in `searchQueryParams` (treating an omitted list as empty), and throws on any non-2xx response.
+     */
+    private async ListNonCRMRecords(
+        ctx: ListContext,
+        objConfig: HubSpotNonCRMObjectConfig
+    ): Promise<ListResult> {
+        const { Path: resolvedPath, ConsumedKeys: consumedKeys } = this.ResolveNonCRMPath(
+            objConfig.apiPath,
+            ctx.ObjectName,
+            'ListRecords',
+            ctx.Filter
+        );
+
+        const pageSize = ctx.PageSize != null && ctx.PageSize > 0 ? ctx.PageSize : 100;
+        const reservedParams = objConfig.incrementalParam === 'startIndex'
+            ? new Set(['startIndex', 'count'])
+            : new Set(['limit', 'after']);
+        const declaredQueryParams = objConfig.searchQueryParams ?? [];
+        const allowedFilterParams = new Set(declaredQueryParams);
+        const queryParams: Array<[string, string]> = [];
+        if (ctx.Filter) {
+            for (const [key, value] of Object.entries(ctx.Filter)) {
+                if (consumedKeys.has(key) || reservedParams.has(key)) continue;
+                if (!allowedFilterParams.has(key)) {
+                    const supported = declaredQueryParams.length > 0
+                        ? declaredQueryParams.join(', ')
+                        : 'none';
+                    throw new Error(
+                        `[HubSpot] ListRecords on ${ctx.ObjectName} does not support filter '${key}' ` +
+                        `(supported query filters: ${supported}). Use SearchRecords to filter by '${key}'.`
+                    );
+                }
+                if (value == null || String(value).trim() === '') {
+                    throw new Error(
+                        `[HubSpot] ListRecords on ${ctx.ObjectName} cannot filter by '${key}' with a blank value`
+                    );
+                }
+                queryParams.push([key, String(value)]);
+            }
+        }
+
+        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
+        const contextUser = ctx.ContextUser as UserInfo;
+        const auth = await this.Authenticate(companyIntegration, contextUser);
+        const headers = this.BuildHeaders(auth);
+
+        const page = await this.FetchNonCRMPage(
+            auth,
+            headers,
+            resolvedPath,
+            objConfig,
+            ctx.ObjectName,
+            'ListRecords',
+            pageSize,
+            ctx.Cursor,
+            queryParams
+        );
+
+        return {
+            Records: page.Records,
+            HasMore: page.NextCursor != null,
+            NextCursor: page.NextCursor,
+            TotalCount: page.TotalCount,
+        };
+    }
+
+    /**
+     * Searches a non-CRM HubSpot endpoint via GET. Filters declared in `objConfig.searchQueryParams`
+     * (such as `email` and `archived` on `/crm/v3/owners`) are sent as query parameters; any remaining
+     * filters are evaluated client-side across pages.
+     */
+    private async SearchNonCRMRecords(
+        ctx: SearchContext,
+        objConfig: HubSpotNonCRMObjectConfig
+    ): Promise<SearchResult> {
+        const { Path: resolvedPath, ConsumedKeys: consumedKeys } = this.ResolveNonCRMPath(
+            objConfig.apiPath,
+            ctx.ObjectName,
+            'SearchRecords',
+            ctx.Filters
+        );
+
+        const pageSize = ctx.PageSize != null && ctx.PageSize > 0 ? ctx.PageSize : 100;
+        const page = Math.max(1, ctx.Page ?? 1);
+        const allowedServerParams = new Set(objConfig.searchQueryParams ?? []);
+        const serverParams: Array<[string, string]> = [];
+        const clientFilters: Array<[string, string]> = [];
+
+        for (const [key, value] of Object.entries(ctx.Filters ?? {})) {
+            if (consumedKeys.has(key)) continue;
+            if (value == null || String(value).trim() === '') {
+                throw new Error(
+                    `[HubSpot] SearchRecords on ${ctx.ObjectName} cannot filter by '${key}' with a blank value`
+                );
+            }
+            const stringValue = String(value);
+            if (allowedServerParams.has(key)) {
+                serverParams.push([key, stringValue]);
+            } else {
+                clientFilters.push([key, stringValue]);
+            }
+        }
+
+        const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
+        const contextUser = ctx.ContextUser as UserInfo;
+        const auth = await this.Authenticate(companyIntegration, contextUser);
+        const headers = this.BuildHeaders(auth);
+
+        if (clientFilters.length === 0) {
+            if (objConfig.incrementalParam === 'startIndex') {
+                const startIndex = String((page - 1) * pageSize + 1);
+                const batch = await this.FetchNonCRMPage(
+                    auth, headers, resolvedPath, objConfig, ctx.ObjectName, 'SearchRecords', pageSize, startIndex, serverParams
+                );
+                return {
+                    Records: batch.Records,
+                    TotalCount: batch.TotalCount ?? batch.Records.length,
+                    HasMore: batch.NextCursor != null,
+                };
+            }
+
+            let cursor: string | undefined;
+            for (let currentPage = 1; currentPage <= page; currentPage++) {
+                const batch = await this.FetchNonCRMPage(
+                    auth, headers, resolvedPath, objConfig, ctx.ObjectName, 'SearchRecords', pageSize, cursor, serverParams
+                );
+                if (currentPage === page) {
+                    return {
+                        Records: batch.Records,
+                        TotalCount: batch.TotalCount ?? batch.Records.length,
+                        HasMore: batch.NextCursor != null,
+                    };
+                }
+                if (!batch.NextCursor) {
+                    return {
+                        Records: [],
+                        TotalCount: batch.TotalCount ?? 0,
+                        HasMore: false,
+                    };
+                }
+                if (batch.NextCursor === cursor) {
+                    throw new Error(
+                        `[HubSpot] SearchRecords on ${ctx.ObjectName} returned the same page token twice ('${batch.NextCursor}')`
+                    );
+                }
+                cursor = batch.NextCursor;
+            }
+            return { Records: [], TotalCount: 0, HasMore: false };
+        }
+
+        const needed = page * pageSize;
+        const matched: ExternalRecord[] = [];
+        let cursor: string | undefined;
+        let hasMoreRemote = false;
+
+        do {
+            const batch = await this.FetchNonCRMPage(
+                auth, headers, resolvedPath, objConfig, ctx.ObjectName, 'SearchRecords', pageSize, cursor, serverParams
+            );
+            for (const rec of batch.Records) {
+                const allMatch = clientFilters.every(([key, expected]) =>
+                    String(rec.Fields[key] ?? '') === expected
+                );
+                if (allMatch) {
+                    matched.push(rec);
+                }
+            }
+            hasMoreRemote = batch.NextCursor != null;
+            if (batch.NextCursor != null && batch.NextCursor === cursor) {
+                throw new Error(
+                    `[HubSpot] SearchRecords on ${ctx.ObjectName} returned the same page token twice ('${batch.NextCursor}')`
+                );
+            }
+            cursor = batch.NextCursor;
+        } while (cursor != null && matched.length <= needed);
+
+        const startIdx = (page - 1) * pageSize;
+        const pageRecords = matched.slice(startIdx, startIdx + pageSize);
+        return {
+            Records: pageRecords,
+            TotalCount: matched.length,
+            HasMore: matched.length > needed || hasMoreRemote,
+        };
+    }
+
+    /**
+     * Fetches one page from a non-CRM REST endpoint, validates the HTTP status and response shape,
+     * and converts records while preserving top-level non-CRM fields.
+     */
+    private async FetchNonCRMPage(
+        auth: RESTAuthContext,
+        headers: Record<string, string>,
+        resolvedPath: string,
+        objConfig: HubSpotNonCRMObjectConfig,
+        objectName: string,
+        operation: 'ListRecords' | 'SearchRecords',
+        pageSize: number,
+        cursor: string | undefined,
+        queryParams: ReadonlyArray<readonly [string, string]>
+    ): Promise<{ Records: ExternalRecord[]; NextCursor?: string; TotalCount?: number }> {
+        const isScimPagination = objConfig.incrementalParam === 'startIndex';
+        const currentStartIndex = isScimPagination ? this.ParsePositiveInt(cursor, 1) : 1;
+
+        let url = isScimPagination
+            ? `${HUBSPOT_API_BASE}${resolvedPath}?startIndex=${currentStartIndex}&count=${pageSize}`
+            : `${HUBSPOT_API_BASE}${resolvedPath}?limit=${pageSize}`;
+        if (!isScimPagination && cursor) {
+            url += `&after=${encodeURIComponent(cursor)}`;
+        }
+        for (const [key, value] of queryParams) {
+            url += `&${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+        }
+
+        const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
+        this.ValidateCRUDResponse(response, operation, objectName);
+
+        const results = this.RequireNonCRMResults(response, objectName, operation);
+        const records = results.map(raw => this.NonCRMRawToExternalRecord(raw, objectName, objConfig.pkField));
+        const body = response.Body as Record<string, unknown>;
+
+        if (isScimPagination) {
+            const totalResults = typeof body['totalResults'] === 'number' ? body['totalResults'] : undefined;
+            const nextStart = currentStartIndex + results.length;
+            const nextCursor = results.length > 0 && totalResults != null && nextStart <= totalResults
+                ? String(nextStart)
+                : undefined;
+            return { Records: records, NextCursor: nextCursor, TotalCount: totalResults };
+        }
+
+        const total = typeof body['total'] === 'number' ? body['total'] : undefined;
+        const nextCursor = results.length > 0 ? this.NextAfter(response) : undefined;
+        return { Records: records, NextCursor: nextCursor, TotalCount: total };
+    }
+
+    /**
+     * Substitutes `{placeholder}` segments in a non-CRM `apiPath` using `params`.
+     * Throws loudly if any placeholder cannot be resolved so literal placeholders are never requested.
+     */
+    private ResolveNonCRMPath(
+        apiPath: string,
+        objectName: string,
+        operation: string,
+        params?: Record<string, string>
+    ): { Path: string; ConsumedKeys: Set<string> } {
+        const consumedKeys = new Set<string>();
+        const resolved = apiPath.replace(/\{([^}]+)\}/g, (_match, paramName: string) => {
+            const val = params?.[paramName];
+            if (val == null || String(val).trim() === '') {
+                throw new Error(
+                    `[HubSpot] ${operation} on ${objectName} requires path parameter '${paramName}' for endpoint '${apiPath}'`
+                );
+            }
+            consumedKeys.add(paramName);
+            return encodeURIComponent(String(val));
+        });
+        return { Path: resolved, ConsumedKeys: consumedKeys };
+    }
+
+    /** Parses a positive integer cursor string (e.g., SCIM `startIndex`), falling back when absent or invalid. */
+    private ParsePositiveInt(value: string | undefined, fallback: number): number {
+        if (!value) return fallback;
+        const parsed = Number.parseInt(value, 10);
+        return Number.isNaN(parsed) || parsed < 1 ? fallback : parsed;
+    }
+
     // ─── CRUD Helpers ────────────────────────────────────────────────────
 
     /** Converts a raw HubSpot API object to an ExternalRecord. */
@@ -2158,12 +2522,51 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         };
     }
 
+    /**
+     * Converts a raw non-CRM HubSpot record (flat JSON like `PublicOwner`, or an object
+     * that optionally nests extra keys under `properties`) into an ExternalRecord without
+     * discarding top-level fields.
+     */
+    private NonCRMRawToExternalRecord(
+        raw: Record<string, unknown>,
+        objectName: string,
+        pkField: string
+    ): ExternalRecord {
+        const id = this.ExtractNonCRMExternalID(raw, pkField);
+        const properties = this.IsPlainObject(raw['properties']) ? raw['properties'] : undefined;
+        const fields: Record<string, unknown> = properties ? { ...raw, ...properties } : { ...raw };
+        const updatedAt = raw['updatedAt'];
+        const parsedModified = typeof updatedAt === 'string' || typeof updatedAt === 'number'
+            ? new Date(updatedAt)
+            : undefined;
+        const modifiedAt = parsedModified && !Number.isNaN(parsedModified.getTime()) ? parsedModified : undefined;
+
+        return {
+            ExternalID: id,
+            ObjectType: objectName,
+            Fields: fields,
+            ...(modifiedAt ? { ModifiedAt: modifiedAt } : {}),
+        };
+    }
+
+    /**
+     * Resolves a non-CRM record's ExternalID from `pkField` (falling back to `'id'`),
+     * accepting only non-blank strings or finite numbers.
+     */
+    private ExtractNonCRMExternalID(raw: Record<string, unknown>, pkField: string): string {
+        for (const candidate of [raw[pkField], raw['id']]) {
+            if (typeof candidate === 'string' && candidate.trim() !== '') return candidate;
+            if (typeof candidate === 'number' && Number.isFinite(candidate)) return String(candidate);
+        }
+        return '';
+    }
+
     /** Validates a CRUD response and throws on non-2xx status. */
     private ValidateCRUDResponse(response: RESTResponse, operation: string, objectName: string): void {
         if (response.Status < 200 || response.Status >= 300) {
             const bodyPreview = typeof response.Body === 'string'
                 ? response.Body.slice(0, 500)
-                : JSON.stringify(response.Body).slice(0, 500);
+                : (JSON.stringify(response.Body) ?? '').slice(0, 500);
             throw new Error(`[HubSpot] ${operation} on ${objectName} failed (HTTP ${response.Status}): ${bodyPreview}`);
         }
     }
@@ -2214,12 +2617,12 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      * Returns the records of a non-CRM page. These endpoints do not share one envelope; a body with none
      * of the known ones is an error for the same reason as in {@link RequireResults}.
      */
-    private RequireNonCRMResults(response: RESTResponse, objectName: string): Record<string, unknown>[] {
+    private RequireNonCRMResults(response: RESTResponse, objectName: string, operation = 'Fetch'): Record<string, unknown>[] {
         const body = (response.Body ?? {}) as Record<string, unknown>;
         // SCIM uses 'Resources'; standard HubSpot endpoints use 'results', 'objects' or 'messages'.
         const collection = body['Resources'] ?? body['results'] ?? body['objects'] ?? body['messages'];
         if (!Array.isArray(collection)) {
-            throw new Error(`[HubSpot] Fetch for ${objectName} returned HTTP ${response.Status} without a record list this connector knows (keys: ${Object.keys(body).join(', ') || 'none'})`);
+            throw new Error(`[HubSpot] ${operation} for ${objectName} returned HTTP ${response.Status} without a record list this connector knows (keys: ${Object.keys(body).join(', ') || 'none'})`);
         }
         return collection as Record<string, unknown>[];
     }
@@ -3030,10 +3433,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
 
             const results = this.RequireNonCRMResults(response, objectName);
             for (const raw of results) {
-                const id = String(raw[pkField] ?? raw['id'] ?? '');
-                const properties = raw['properties'] as Record<string, unknown> | undefined;
-                const fields = properties ? { ...raw, ...properties } : raw;
-                allRecords.push({ ExternalID: id, ObjectType: objectName, Fields: fields });
+                allRecords.push(this.NonCRMRawToExternalRecord(raw, objectName, pkField));
             }
 
             // Only follow pagination cursor when results were returned (avoid infinite loop)
@@ -3052,7 +3452,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      */
     private async FetchParameterizedChanges(
         ctx: FetchContext,
-        objConfig: typeof HubSpotConnector.NON_CRM_OBJECTS[number]
+        objConfig: HubSpotNonCRMObjectConfig
     ): Promise<FetchBatchResult> {
         const companyIntegration = ctx.CompanyIntegration as MJCompanyIntegrationEntity;
         const contextUser = ctx.ContextUser as UserInfo;
@@ -3159,7 +3559,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
      */
     private async FetchNonCRMChanges(
         ctx: FetchContext,
-        objConfig: typeof HubSpotConnector.NON_CRM_OBJECTS[number]
+        objConfig: HubSpotNonCRMObjectConfig
     ): Promise<FetchBatchResult> {
         if (objConfig.apiPath.includes('{appId}')) {
             throw this.ObjectUnavailable(ctx.ObjectName, 'its endpoint needs a HubSpot Developer App id, which this connector has no setting for');
@@ -3194,12 +3594,9 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
             }
         }
 
-        // Server-side incremental filtering (preferred over client-side)
+        // Server-side incremental filtering (preferred over client-side when the endpoint supports it)
         if (ctx.WatermarkValue && objConfig.serverIncrementalParam) {
             url += `&${objConfig.serverIncrementalParam}=${encodeURIComponent(ctx.WatermarkValue)}`;
-        } else if (ctx.WatermarkValue && objConfig.incrementalParam === 'after') {
-            // Legacy: owners endpoint uses incrementalParam: 'after' → maps to updatedAfter
-            url += `&updatedAfter=${ctx.WatermarkValue}`;
         }
 
         const response = await this.MakeHTTPRequest(auth, url, 'GET', headers);
@@ -3209,20 +3606,12 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const body = response.Body as Record<string, unknown>;
 
         // Build ExternalRecords
-        const records: ExternalRecord[] = results.map(raw => {
-            const id = String(raw[objConfig.pkField] ?? raw['id'] ?? '');
-            // Flatten properties if they exist (some endpoints nest under 'properties')
-            const properties = raw['properties'] as Record<string, unknown> | undefined;
-            const fields = properties ? { ...raw, ...properties } : raw;
-            return {
-                ExternalID: id,
-                ObjectType: ctx.ObjectName,
-                Fields: fields as Record<string, unknown>,
-            };
-        });
+        const records: ExternalRecord[] = results.map(raw =>
+            this.NonCRMRawToExternalRecord(raw, ctx.ObjectName, objConfig.pkField)
+        );
 
         // Client-side watermark filtering only when no server-side param is available
-        const hasServerSideFilter = !!(ctx.WatermarkValue && (objConfig.serverIncrementalParam || objConfig.incrementalParam === 'after'));
+        const hasServerSideFilter = Boolean(ctx.WatermarkValue && objConfig.serverIncrementalParam);
         let filteredRecords = records;
         if (ctx.WatermarkValue && !hasServerSideFilter) {
             const watermarkMs = new Date(ctx.WatermarkValue).getTime();
