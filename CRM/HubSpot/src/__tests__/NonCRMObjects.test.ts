@@ -240,6 +240,21 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
         expect(fetchSpy).not.toHaveBeenCalled();
     });
 
+    it('rejects undeclared filter keys on owners in ListRecords and directs caller to SearchRecords', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            jsonResponse(200, { results: [OWNER_1, OWNER_2, OWNER_3] })
+        );
+
+        const connector = new HubSpotConnector();
+        await expect(
+            connector.ListRecords(listCtx('owners', { Filter: { firstName: 'Carol' } }))
+        ).rejects.toThrow(/owners.*firstName.*SearchRecords/i);
+        await expect(
+            connector.ListRecords(listCtx('owners', { Filter: { email: 'carol@example.com', firstName: 'Carol' } }))
+        ).rejects.toThrow(/owners.*firstName.*SearchRecords/i);
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
     it.each([401, 403, 404, 500])('throws loudly on HTTP %i when listing owners instead of returning an empty list', async status => {
         const urls: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {

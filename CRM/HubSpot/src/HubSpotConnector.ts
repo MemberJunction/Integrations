@@ -87,7 +87,8 @@ interface HubSpotNonCRMObjectConfig {
     /**
      * Query parameters natively supported for filtering GET requests to this endpoint
      * (e.g. `['email', 'archived']` for `/crm/v3/owners`). Used by SearchRecords to pass
-     * supported filters server-side instead of falling back to client-side filtering.
+     * supported filters server-side (filtering other keys client-side) and by ListRecords
+     * to reject undeclared filter keys instead of forwarding unsupported query parameters.
      */
     searchQueryParams?: readonly string[];
     /**
@@ -2234,7 +2235,8 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
 
     /**
      * Lists one page of records from a non-CRM HubSpot endpoint (e.g., GET /crm/v3/owners).
-     * Pages with `after` (or `startIndex`/`count` for SCIM) and throws on any non-2xx response.
+     * Pages with `after` (or `startIndex`/`count` for SCIM), rejects undeclared filter keys
+     * on objects that specify `searchQueryParams`, and throws on any non-2xx response.
      */
     private async ListNonCRMRecords(
         ctx: ListContext,
@@ -2251,10 +2253,21 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         const reservedParams = objConfig.incrementalParam === 'startIndex'
             ? new Set(['startIndex', 'count'])
             : new Set(['limit', 'after']);
+        const declaredQueryParams = objConfig.searchQueryParams;
+        const allowedFilterParams = declaredQueryParams ? new Set(declaredQueryParams) : null;
         const queryParams: Array<[string, string]> = [];
         if (ctx.Filter) {
             for (const [key, value] of Object.entries(ctx.Filter)) {
                 if (consumedKeys.has(key) || reservedParams.has(key)) continue;
+                if (allowedFilterParams && !allowedFilterParams.has(key)) {
+                    const supported = declaredQueryParams && declaredQueryParams.length > 0
+                        ? declaredQueryParams.join(', ')
+                        : 'none';
+                    throw new Error(
+                        `[HubSpot] ListRecords on ${ctx.ObjectName} does not support filter '${key}' ` +
+                        `(supported query filters: ${supported}). Use SearchRecords to filter by '${key}'.`
+                    );
+                }
                 if (value == null || String(value).trim() === '') {
                     throw new Error(
                         `[HubSpot] ListRecords on ${ctx.ObjectName} cannot filter by '${key}' with a blank value`
