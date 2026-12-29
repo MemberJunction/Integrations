@@ -1324,7 +1324,7 @@ export class HubSpotConnector extends BaseRESTIntegrationConnector {
         // ── User Provisioning (SCIM) ─────────────────────────────────────
         // Requires Enterprise + SCIM scope. Standard SCIM 2.0 schema.
         { name: 'scim_users', label: 'SCIM Users', description: 'User provisioning via SCIM 2.0', apiPath: '/scim/v2/Users', write: true, incremental: true, pkField: 'id', incrementalParam: 'startIndex' },
-        { name: 'scim_groups', label: 'SCIM Groups', description: 'Group provisioning via SCIM 2.0', apiPath: '/scim/v2/Groups', write: true, incremental: false, pkField: 'id' },
+        { name: 'scim_groups', label: 'SCIM Groups', description: 'Group provisioning via SCIM 2.0', apiPath: '/scim/v2/Groups', write: true, incremental: false, pkField: 'id', incrementalParam: 'startIndex' },
 
         // ── Conversations ────────────────────────────────────────────────
         { name: 'conversation_inboxes', label: 'Conversation Inboxes', description: 'Conversations inbox definitions', apiPath: '/conversations/v3/conversations/inboxes', write: false, incremental: false, pkField: 'id' },

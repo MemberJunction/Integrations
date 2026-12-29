@@ -382,6 +382,52 @@ describe('HubSpotConnector ListRecords for owners and non-CRM objects (#524)', (
         ]);
     });
 
+    it('supports two-page SCIM pagination for scim_groups in ListRecords', async () => {
+        const urls: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            const url = String(input);
+            urls.push(url);
+            const parsed = new URL(url);
+            const start = parsed.searchParams.get('startIndex');
+            if (start === '1') {
+                return jsonResponse(200, {
+                    totalResults: 3,
+                    Resources: [
+                        { id: 'g1', displayName: 'Sales' },
+                        { id: 'g2', displayName: 'Engineering' },
+                    ],
+                });
+            }
+            if (start === '3') {
+                return jsonResponse(200, {
+                    totalResults: 3,
+                    Resources: [{ id: 'g3', displayName: 'Support' }],
+                });
+            }
+            return jsonResponse(400, { message: `unexpected scim_groups url ${url}` });
+        });
+
+        const connector = new HubSpotConnector();
+        const p1 = await connector.ListRecords(listCtx('scim_groups', { PageSize: 2 }));
+        expect(p1.HasMore).toBe(true);
+        expect(p1.NextCursor).toBe('3');
+        expect(p1.TotalCount).toBe(3);
+        expect(p1.Records.map(r => r.ExternalID)).toEqual(['g1', 'g2']);
+        expect(p1.Records[0].Fields['displayName']).toBe('Sales');
+
+        const p2 = await connector.ListRecords(listCtx('scim_groups', { PageSize: 2, Cursor: p1.NextCursor }));
+        expect(p2.HasMore).toBe(false);
+        expect(p2.NextCursor).toBeUndefined();
+        expect(p2.TotalCount).toBe(3);
+        expect(p2.Records.map(r => r.ExternalID)).toEqual(['g3']);
+        expect(p2.Records[0].Fields['displayName']).toBe('Support');
+
+        expect(urls).toEqual([
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=1&count=2',
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=3&count=2',
+        ]);
+    });
+
     it('substitutes path placeholders from Filter for parameterized non-CRM objects and throws when missing', async () => {
         const urls: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -689,6 +735,51 @@ describe('HubSpotConnector SearchRecords for owners and non-CRM objects (#524)',
             'https://api.hubapi.com/crm/v3/owners?limit=1&after=tok%2B2%3D%3D',
         ]);
     });
+
+    it('supports two-page SCIM pagination for scim_groups in SearchRecords', async () => {
+        const urls: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            const url = String(input);
+            urls.push(url);
+            const parsed = new URL(url);
+            const start = parsed.searchParams.get('startIndex');
+            if (start === '1') {
+                return jsonResponse(200, {
+                    totalResults: 3,
+                    Resources: [
+                        { id: 'g1', displayName: 'Sales' },
+                        { id: 'g2', displayName: 'Engineering' },
+                    ],
+                });
+            }
+            if (start === '3') {
+                return jsonResponse(200, {
+                    totalResults: 3,
+                    Resources: [{ id: 'g3', displayName: 'Support' }],
+                });
+            }
+            return jsonResponse(400, { message: `unexpected scim_groups url ${url}` });
+        });
+
+        const connector = new HubSpotConnector();
+        // Client-side filter must scan across both SCIM pages using startIndex/count instead of stopping after page 1.
+        const filtered = await connector.SearchRecords(searchCtx('scim_groups', { displayName: 'Support' }, { PageSize: 2 }));
+        expect(filtered.Records).toHaveLength(1);
+        expect(filtered.Records[0].ExternalID).toBe('g3');
+        expect(filtered.HasMore).toBe(false);
+
+        // Direct page selection jumps straight to startIndex = (Page - 1) * PageSize + 1.
+        const page2 = await connector.SearchRecords(searchCtx('scim_groups', {}, { Page: 2, PageSize: 2 }));
+        expect(page2.Records.map(r => r.ExternalID)).toEqual(['g3']);
+        expect(page2.TotalCount).toBe(3);
+        expect(page2.HasMore).toBe(false);
+
+        expect(urls).toEqual([
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=1&count=2',
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=3&count=2',
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=3&count=2',
+        ]);
+    });
 });
 
 describe('HubSpotConnector FetchChanges for owners (#524)', () => {
@@ -785,5 +876,50 @@ describe('HubSpotConnector FetchChanges for owners (#524)', () => {
         await expect(
             connector.FetchChanges(ownersFetchCtx({ BatchSize: 1, CurrentCursor: batch1.NextCursor }))
         ).rejects.toThrow(/owners.*HTTP 500|HTTP 500.*owners/i);
+    });
+
+    it('pages two batches of scim_groups using SCIM startIndex/count pagination in FetchChanges', async () => {
+        const urls: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+            const url = String(input);
+            urls.push(url);
+            const start = new URL(url).searchParams.get('startIndex');
+            if (start === '1') {
+                return jsonResponse(200, {
+                    totalResults: 3,
+                    Resources: [
+                        { id: 'g1', displayName: 'Sales' },
+                        { id: 'g2', displayName: 'Engineering' },
+                    ],
+                });
+            }
+            if (start === '3') {
+                return jsonResponse(200, {
+                    totalResults: 3,
+                    Resources: [{ id: 'g3', displayName: 'Support' }],
+                });
+            }
+            return jsonResponse(400, { message: `unexpected scim_groups url ${url}` });
+        });
+
+        const connector = new CachedObjectHubSpotConnector('Identity Provisioning (SCIM)', '/scim/v2/Groups');
+        const batch1 = await connector.FetchChanges(ownersFetchCtx({ ObjectName: 'scim_groups', BatchSize: 2 }));
+        expect(batch1.HasMore).toBe(true);
+        expect(batch1.NextCursor).toBe('3');
+        expect(batch1.Records.map(r => r.ExternalID)).toEqual(['g1', 'g2']);
+
+        const batch2 = await connector.FetchChanges(ownersFetchCtx({
+            ObjectName: 'scim_groups',
+            BatchSize: 2,
+            CurrentCursor: batch1.NextCursor,
+        }));
+        expect(batch2.HasMore).toBe(false);
+        expect(batch2.NextCursor).toBeUndefined();
+        expect(batch2.Records.map(r => r.ExternalID)).toEqual(['g3']);
+
+        expect(urls).toEqual([
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=1&count=2',
+            'https://api.hubapi.com/scim/v2/Groups?startIndex=3&count=2',
+        ]);
     });
 });
